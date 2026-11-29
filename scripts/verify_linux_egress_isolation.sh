@@ -235,7 +235,7 @@ PY
     done
 
     echo "[4/8] Starting dual-stack proxy listeners (8443) and TLS target listeners (443)..."
-    ip netns exec "$NS_PROXY" python3 - <<'PY' </dev/null >/dev/null 2>&1 &
+    ip netns exec "$NS_PROXY" python3 - <<'PY' </dev/null >"${TMP_TLS_DIR}/proxy_listener.log" 2>&1 &
 import socket, threading
 
 def serve_proxy(family, bind_addr):
@@ -257,7 +257,7 @@ t4.join()
 PY
     _NETNS_PROXY_PID=$!
 
-    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY' </dev/null >/dev/null 2>&1 &
+    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY' </dev/null >"${TMP_TLS_DIR}/target_listener.log" 2>&1 &
 import socket, ssl, sys, threading
 
 tls_dir = sys.argv[1]
@@ -296,22 +296,61 @@ t6.start()
 t4.join()
 PY
     _NETNS_TARGET_PID=$!
-    sleep 0.7
 
-    # Verify target TLS listeners are live inside NS_TARGET so worker failures cannot be misattributed to down listeners
-    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY'
-import socket, ssl, sys
+    # Wait until both NS_TARGET TLS listeners (IPv4 & IPv6 port 443) are bound and accepting connections
+    if ! ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY'
+import socket, ssl, sys, time
+
 ctx = ssl.create_default_context(cafile=f"{sys.argv[1]}/target.crt")
 ctx.check_hostname = True
 ctx.verify_mode = ssl.CERT_REQUIRED
-for fam, ip in ((socket.AF_INET, "198.51.100.2"), (socket.AF_INET6, "2001:db8:100::2")):
-    s = socket.socket(fam, socket.SOCK_STREAM)
-    s.settimeout(2.0)
-    s.connect((ip, 443))
-    with ctx.wrap_socket(s, server_hostname="target.proofrail.test") as tls_s:
-        assert tls_s.getpeercert() is not None
-print("PASS: Controlled IPv4 & IPv6 TLS target listeners confirmed healthy on port 443.")
+
+last_err = None
+for _ in range(25):
+    try:
+        for fam, ip in ((socket.AF_INET, "198.51.100.2"), (socket.AF_INET6, "2001:db8:100::2")):
+            s = socket.socket(fam, socket.SOCK_STREAM)
+            s.settimeout(1.5)
+            s.connect((ip, 443))
+            with ctx.wrap_socket(s, server_hostname="target.proofrail.test") as tls_s:
+                assert tls_s.getpeercert() is not None
+        print("PASS: Controlled IPv4 & IPv6 TLS target listeners confirmed healthy on port 443.")
+        sys.exit(0)
+    except Exception as exc:
+        last_err = exc
+        time.sleep(0.2)
+
+print(f"ERROR: TLS target listeners failed to start: {last_err}", file=sys.stderr)
+sys.exit(1)
 PY
+    then
+        cat "${TMP_TLS_DIR}/target_listener.log" || true
+        exit 1
+    fi
+
+    if ! ip netns exec "$NS_WORKER" python3 - <<'PY'
+import socket, sys, time
+
+last_err = None
+for _ in range(25):
+    try:
+        for fam, host in ((socket.AF_INET, "10.200.1.1"), (socket.AF_INET6, "fd00:200:1::1")):
+            s = socket.socket(fam, socket.SOCK_STREAM)
+            s.settimeout(1.5)
+            s.connect((host, 8443))
+            s.close()
+        sys.exit(0)
+    except Exception as exc:
+        last_err = exc
+        time.sleep(0.2)
+
+print(f"ERROR: Proxy listeners on 8443 not ready: {last_err}", file=sys.stderr)
+sys.exit(1)
+PY
+    then
+        cat "${TMP_TLS_DIR}/proxy_listener.log" || true
+        exit 1
+    fi
 
     echo "[5/8] BOUNDARY TEST A: Worker -> Proxy (10.200.1.1:8443 & [fd00:200:1::1]:8443) MUST SUCCEED..."
     ip netns exec "$NS_WORKER" python3 - <<'PY'
