@@ -395,17 +395,31 @@ def _parse_cilium_endpoints_json(raw_json: str) -> dict[str, dict[str, Any]]:
     return by_ip
 
 
-def _sum_cilium_policy_denies(metrics_text: str) -> int:
-    """Extract total node ``cilium_drop_count_total`` for Policy denied."""
+def _sum_cilium_policy_denies(metrics_text: str, *, allow_uninitialized: bool = False) -> int:
+    """Extract total node ``cilium_drop_count_total`` for Policy denied.
+
+    Supports both Prometheus exposition lines (``cilium_drop_count_total{...Policy denied...} 5``)
+    and ``cilium-dbg metrics list`` tabular CLI rows (``cilium_drop_count_total  labels  5.000000``).
+    In fresh clusters before any policy drop occurs, Prometheus CounterVec only emits
+    ``Policy denied`` lazily after the first drop; ``allow_uninitialized=True`` permits
+    a zero baseline strictly when other authentic Cilium policy/drop metrics are present.
+    """
     total = 0
     matched = False
-    for match in re.finditer(
-        r"cilium_drop_count_total\{[^}]*Policy denied[^}]*\}\s+(\d+(?:\.\d+)?)",
-        metrics_text,
-    ):
+    pattern = re.compile(
+        r"(?im)^[^\S\r\n]*cilium_drop_count_total"
+        r"(?:\{[^}\n]*Policy\s+denied[^}\n]*\}|\s+[^\n]*Policy\s+denied[^\n]*?)"
+        r"\s+(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*$"
+    )
+    for match in pattern.finditer(metrics_text):
         matched = True
         total += int(float(match.group(1)))
     if not matched:
+        if allow_uninitialized and re.search(
+            r"(?im)^[^\S\r\n]*cilium_(?:drop_count_total|policy\w*)\b",
+            metrics_text,
+        ):
+            return 0
         raise CNIObservabilityMissingError(
             "Cilium metrics missing 'cilium_drop_count_total{...Policy denied...}' observability."
         )
@@ -468,7 +482,10 @@ def _match_cilium_verdicts(
             if not line or "policy denied" not in line.lower():
                 continue
             # Require explicit timestamp on text verdicts (`YYYY-MM-DDTHH:MM:SS...`)
-            ts_m = re.search(r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)", line)
+            ts_m = re.search(
+                r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)",
+                line,
+            )
             if ts_m is None or not _in_test_window(ts_m.group(1), t_start, t_end):
                 continue
             ep_m = re.search(r"from endpoint (\d+)", line)
@@ -552,7 +569,9 @@ def verify_cilium_evidence(bundle: EvidenceBundle) -> dict[str, Any]:
             "Cilium policy drop metrics missing before or after test."
         )
 
-    w_delta = _sum_cilium_policy_denies(wa_metrics) - _sum_cilium_policy_denies(wb_metrics)
+    w_delta = _sum_cilium_policy_denies(wa_metrics) - _sum_cilium_policy_denies(
+        wb_metrics, allow_uninitialized=True
+    )
     p_delta = _sum_cilium_policy_denies(pa_metrics) - _sum_cilium_policy_denies(pb_metrics)
     if w_delta <= 0 or p_delta <= 0:
         raise CNIAttributionError(

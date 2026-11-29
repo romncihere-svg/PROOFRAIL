@@ -924,7 +924,7 @@ if cni_kind == "cilium":
     for node in dict.fromkeys([w_node, p_node]):
         ns, pod = agent_map[node]
         eps.extend(json.loads(kexec(ns, pod, "if command -v cilium-dbg >/dev/null 2>&1; then cilium-dbg endpoint list -o json; else cilium endpoint list -o json; fi") or "[]"))
-        metrics.append(kexec(ns, pod, "if command -v cilium-dbg >/dev/null 2>&1; then cilium-dbg metrics list | grep -E 'cilium_drop_count_total|policy'; else cilium metrics list | grep -E 'cilium_drop_count_total|policy'; fi"))
+        metrics.append(kexec(ns, pod, "if command -v cilium-dbg >/dev/null 2>&1; then cilium-dbg metrics list | grep -E 'cilium_drop_count_total|cilium_policy|policy'; else cilium metrics list | grep -E 'cilium_drop_count_total|cilium_policy|policy'; fi"))
     data["endpoints_json"] = json.dumps(eps)
     data["metrics_text"] = "\n".join(metrics)
 elif cni_kind == "calico":
@@ -1178,7 +1178,17 @@ bundle = {
 PY
 
     local VERIFY_OUT
-    VERIFY_OUT="$(python3 "$VERIFIER_PY" verify-evidence --input "${TMP_K8S_DIR}/evidence_bundle.json")"
+    if ! VERIFY_OUT="$(python3 "$VERIFIER_PY" verify-evidence --input "${TMP_K8S_DIR}/evidence_bundle.json")"; then
+        python3 - "${TMP_K8S_DIR}/evidence_bundle.json" <<'PY' >&2 || true
+import json, sys
+from pathlib import Path
+b = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+for key in ("worker_before", "worker_after", "proxy_before", "proxy_after"):
+    print(f"=== DIAG {key}.metrics_text ===", file=sys.stderr)
+    print((b.get(key) or {}).get("metrics_text", "")[:2000], file=sys.stderr)
+PY
+        exit 1
+    fi
     echo "Attributable CNI verification result: $VERIFY_OUT"
     echo "[PROOFRAIL M3-01 P0-14A / P0-15 / P0-16] ALL KUBERNETES DUAL-STACK CNI & ATTRIBUTABLE POLICY CHECKS PASSED."
 }

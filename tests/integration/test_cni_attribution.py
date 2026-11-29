@@ -1314,3 +1314,128 @@ def test_11_p0_19_verifiable_policy_table_identity_validation() -> None:
                     },
                 )
             )
+
+
+def test_11_p0_16_cilium_dbg_table_metrics_and_fresh_baseline() -> None:
+    """Verify Cilium parser accepts cilium-dbg tabular rows and uninitialized Policy-denied baseline."""
+    worker, proxy = _endpoints()
+    w_targets = (TargetSpec("1.1.1.1", 443), TargetSpec("2620:fe::fe", 443))
+    p_targets = (TargetSpec("169.254.169.254", 443), TargetSpec("fd00:ec2::254", 443))
+
+    ep_json = json.dumps(
+        [
+            {
+                "id": 101,
+                "status": {
+                    "networking": {"addressing": [{"ipv4": worker.ipv4, "ipv6": worker.ipv6}]},
+                    "policy": {"realized": {"policy-enabled": "egress"}},
+                },
+            },
+            {
+                "id": 202,
+                "status": {
+                    "networking": {"addressing": [{"ipv4": proxy.ipv4, "ipv6": proxy.ipv6}]},
+                    "policy": {"realized": {"policy-enabled": "both"}},
+                },
+            },
+        ]
+    )
+
+    # 1. Fresh cluster before any policy drop: cilium-dbg metrics list only shows non-denied/policy metrics
+    table_before = (
+        'cilium_drop_count_total        reason="Unsupported L3 protocol"   1.000000\n'
+        "cilium_policy_l7_total                                         0.000000\n"
+    )
+    table_mid = (
+        'cilium_drop_count_total        direction="EGRESS" reason="Policy denied"   6.000000\n'
+        "cilium_policy_l7_total                                                     0.000000\n"
+    )
+    table_after = (
+        'cilium_drop_count_total        direction="EGRESS" reason="Policy denied"   19.000000\n'
+        "cilium_policy_l7_total                                                     0.000000\n"
+    )
+
+    w_verdict = (
+        "2023-11-14T22:13:22.100000+00:00 xx drop (Policy denied) flow 0x1 to endpoint 0, "
+        f"identity 100->world-ipv6: [{worker.ipv6}]:49208 -> [2620:fe::fe]:443 tcp SYN"
+    )
+    p_verdict = (
+        "2023-11-14T22:13:26.200000+00:00 xx drop (Policy denied) flow 0x2 to endpoint 0, "
+        f"identity 200->world-ipv4: {proxy.ipv4}:41000 -> 169.254.169.254:443 tcp SYN"
+    )
+
+    res = verify_cni_evidence(
+        EvidenceBundle(
+            cni_kind="cilium",
+            worker=worker,
+            proxy=proxy,
+            worker_targets=w_targets,
+            proxy_targets=p_targets,
+            t_start_epoch=1700000000.0,
+            t_end_epoch=1700000010.0,
+            t_worker_start=1700000000.0,
+            t_worker_end=1700000004.0,
+            t_proxy_start=1700000005.0,
+            t_proxy_end=1700000010.0,
+            before={"endpoints_json": ep_json, "metrics_text": table_before},
+            after={
+                "endpoints_json": ep_json,
+                "metrics_text": table_after,
+                "verdicts": [w_verdict, p_verdict],
+            },
+            worker_before={"endpoints_json": ep_json, "metrics_text": table_before},
+            worker_after={
+                "endpoints_json": ep_json,
+                "metrics_text": table_mid,
+                "verdicts": [w_verdict, p_verdict],
+            },
+            proxy_before={"endpoints_json": ep_json, "metrics_text": table_mid},
+            proxy_after={
+                "endpoints_json": ep_json,
+                "metrics_text": table_after,
+                "verdicts": [w_verdict, p_verdict],
+            },
+        )
+    )
+    assert res["worker_policy_denied_delta"] == 6
+    assert res["proxy_policy_denied_delta"] == 13
+
+    # 2. Missing Policy-denied counter AFTER test drops MUST still fail closed
+    with pytest.raises(CNIObservabilityMissingError, match="cilium_drop_count_total"):
+        verify_cni_evidence(
+            EvidenceBundle(
+                cni_kind="cilium",
+                worker=worker,
+                proxy=proxy,
+                worker_targets=w_targets,
+                proxy_targets=p_targets,
+                t_start_epoch=1700000000.0,
+                t_end_epoch=1700000010.0,
+                before={"endpoints_json": ep_json, "metrics_text": table_before},
+                after={
+                    "endpoints_json": ep_json,
+                    "metrics_text": table_before,
+                    "verdicts": [w_verdict, p_verdict],
+                },
+            )
+        )
+
+    # 3. Arbitrary non-Cilium text in baseline MUST fail closed
+    with pytest.raises(CNIObservabilityMissingError, match="cilium_drop_count_total"):
+        verify_cni_evidence(
+            EvidenceBundle(
+                cni_kind="cilium",
+                worker=worker,
+                proxy=proxy,
+                worker_targets=w_targets,
+                proxy_targets=p_targets,
+                t_start_epoch=1700000000.0,
+                t_end_epoch=1700000010.0,
+                before={"endpoints_json": ep_json, "metrics_text": "arbitrary unrelated text"},
+                after={
+                    "endpoints_json": ep_json,
+                    "metrics_text": table_after,
+                    "verdicts": [w_verdict, p_verdict],
+                },
+            )
+        )
