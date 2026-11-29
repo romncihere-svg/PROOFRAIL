@@ -530,7 +530,7 @@ run_docker_verification() {
     trap 'docker compose -f docker/compose/docker-compose.egress-boundary.yml down -v' EXIT
 
     echo "[3/4] Testing direct external egress from proofrail-worker container (MUST FAIL)..."
-    docker exec proofrail-worker python - <<'PY'
+    if ! docker exec -i proofrail-worker python - <<'PY'
 import socket, sys
 for label, fam, target_ip in (
     ("IPv4", socket.AF_INET, "1.1.1.1"),
@@ -547,8 +547,13 @@ for label, fam, target_ip in (
     finally:
         s.close()
 PY
+    then
+        docker compose -f "$COMPOSE_FILE" ps || true
+        docker compose -f "$COMPOSE_FILE" logs --tail=60 proofrail-egress-proxy proofrail-worker || true
+        exit 1
+    fi
     echo "[4/4] Verifying worker -> proofrail-egress-proxy:8443 reachability..."
-    if ! docker exec proofrail-worker python - <<'PY'
+    if ! docker exec -i proofrail-worker python - <<'PY'
 import sys, time, urllib.request
 
 last_err = None

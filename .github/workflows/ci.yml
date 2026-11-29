@@ -217,7 +217,24 @@ jobs:
                 imagePullPolicy: Never
                 ports:
                   - containerPort: 8443
-                command: ["python3", "-c", "import socket, time; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0); s.bind(('::', 8443)); s.listen(16); exec('while True:\n c,_=s.accept(); c.close()')"]
+                command:
+                  - python3
+                  - -c
+                  - |
+                    import socket
+                    s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                    s.bind(("::", 8443))
+                    s.listen(32)
+                    while True:
+                        c, _ = s.accept()
+                        c.close()
+                readinessProbe:
+                  tcpSocket:
+                    port: 8443
+                  initialDelaySeconds: 1
+                  periodSeconds: 1
           ---
           apiVersion: v1
           kind: Service
@@ -238,21 +255,73 @@ jobs:
           kubectl apply -n proofrail -f deploy/k8s/network-policy-worker.yaml
           kubectl apply -n proofrail -f deploy/k8s/network-policy-proxy.yaml
           kubectl wait -n proofrail --for=condition=Ready pod/proofrail-worker-ci pod/proofrail-proxy-ci --timeout=120s
-          for _ in $(seq 1 30); do
-            if kubectl get endpoints -n proofrail proofrail-egress-proxy -o jsonpath='{.subsets[0].addresses[0].ip}' | grep -q '.'; then
-              break
-            fi
-            sleep 1
-          done
-          echo "=== Runner IPv6 routes & Kind worker IPv6 routes ==="
-          ip -6 route || true
-          docker exec proofrail-ci-worker ip -6 route || true
-          kubectl get nodes,pods,svc,endpointslices,netpol -A -o wide | tee artifacts/k8s/cluster-topology.txt
           PROXY_SVC_IPS="$(kubectl get svc -n proofrail proofrail-egress-proxy -o jsonpath='{.spec.clusterIPs[*]}')"
           WORKER_IPS="$(kubectl get pod -n proofrail proofrail-worker-ci -o jsonpath='{.status.podIPs[*].ip}')"
-          echo "Proxy ClusterIPs=$PROXY_SVC_IPS Worker PodIPs=$WORKER_IPS" | tee artifacts/k8s/dualstack-ips.txt
+          PROXY_IPS="$(kubectl get pod -n proofrail proofrail-proxy-ci -o jsonpath='{.status.podIPs[*].ip}')"
+          for p in $(kubectl get pods -n kube-system -l k8s-app=cilium -o name); do
+            for _ in $(seq 1 30); do
+              if kubectl exec -n kube-system "$p" -- cilium-dbg service list | grep -A1 "8443/TCP" | grep -q "(active)"; then
+                break
+              fi
+              sleep 1
+            done
+          done
+          kubectl get nodes,pods,svc,endpointslices,netpol -A -o wide | tee artifacts/k8s/cluster-topology.txt
+          echo "Proxy ClusterIPs=$PROXY_SVC_IPS Proxy PodIPs=$PROXY_IPS Worker PodIPs=$WORKER_IPS" | tee artifacts/k8s/dualstack-ips.txt
           echo "$PROXY_SVC_IPS" | grep -qE '[0-9]+\.' && echo "$PROXY_SVC_IPS" | grep -q ':'
           echo "$WORKER_IPS" | grep -qE '[0-9]+\.' && echo "$WORKER_IPS" | grep -q ':'
+      - name: Configure isolated external IPv6 HTTPS peer when runner lacks WAN IPv6
+        run: |
+          set -euo pipefail
+          if python3 -c "import socket; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(3); s.connect(('2606:4700:4700::1111', 443)); s.close()" 2>/dev/null; then
+            echo "Runner has direct public IPv6 WAN connectivity to 2606:4700:4700::1111:443."
+            exit 0
+          fi
+          echo "Runner lacks public IPv6 default route; starting isolated external IPv6 TCP/443 peer netns (2620:fe::fe)."
+          EXT_V6="2620:fe::fe"
+          KIND_BR="$(ip -6 route show fc00:f853:ccd:e793::/64 | awk '{print $3; exit}')"
+          WORKER_ETH0_V6="$(docker exec proofrail-ci-worker ip -6 -o addr show dev eth0 scope global | awk '{print $4}' | cut -d/ -f1 | head -n 1)"
+          WORKER_POD_V6_CIDR="$(kubectl get node proofrail-ci-worker -o jsonpath='{range .spec.podCIDRs[*]}{.}{"\n"}{end}' | grep ':' | head -n 1 || true)"
+          sudo ip netns add pr_k8s_ext
+          sudo ip link add pr_ext_h type veth peer name pr_ext_n
+          sudo ip link set pr_ext_n netns pr_k8s_ext
+          sudo ip -6 addr add fc00:dead:beef::1/64 dev pr_ext_h nodad
+          sudo ip link set pr_ext_h up
+          sudo sysctl -w net.ipv6.conf.pr_ext_h.forwarding=1 >/dev/null || true
+          sudo ip netns exec pr_k8s_ext sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null
+          sudo ip netns exec pr_k8s_ext sysctl -w net.ipv6.conf.default.disable_ipv6=0 >/dev/null
+          sudo ip netns exec pr_k8s_ext ip link set lo up
+          sudo ip netns exec pr_k8s_ext ip -6 addr add "${EXT_V6}/128" dev lo nodad
+          sudo ip netns exec pr_k8s_ext ip -6 addr add fc00:dead:beef::2/64 dev pr_ext_n nodad
+          sudo ip netns exec pr_k8s_ext ip link set pr_ext_n up
+          sudo ip netns exec pr_k8s_ext ip -6 route add default via fc00:dead:beef::1 dev pr_ext_n
+          sudo ip -6 route replace "${EXT_V6}/128" via fc00:dead:beef::2 dev pr_ext_h
+          if [[ -n "$WORKER_POD_V6_CIDR" && -n "$WORKER_ETH0_V6" && -n "$KIND_BR" ]]; then
+            sudo ip -6 route replace "${WORKER_POD_V6_CIDR}" via "${WORKER_ETH0_V6}" dev "${KIND_BR}"
+          fi
+          if [[ -n "$KIND_BR" ]]; then
+            sudo ip6tables -I FORWARD 1 -i "${KIND_BR}" -o pr_ext_h -j ACCEPT
+            sudo ip6tables -I FORWARD 1 -i pr_ext_h -o "${KIND_BR}" -j ACCEPT
+          fi
+          sudo ip netns exec pr_k8s_ext python3 -c "
+          import socket
+          s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind(('${EXT_V6}', 443))
+          s.listen(64)
+          while True:
+              c, _ = s.accept()
+              c.close()
+          " </dev/null >/tmp/pr_k8s_ext.log 2>&1 &
+          for _ in $(seq 1 20); do
+            if docker exec proofrail-ci-worker python3 -c "import socket; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(2); s.connect(('${EXT_V6}', 443)); s.close()" 2>/dev/null; then
+              echo "Confirmed Kind worker node reaches external peer [${EXT_V6}]:443 over kernel IPv6 routing."
+              break
+            fi
+            sleep 0.5
+          done
+          docker exec proofrail-ci-worker python3 -c "import socket; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(2); s.connect(('${EXT_V6}', 443)); s.close()"
+          echo "PROOFRAIL_K8S_EXTERNAL_V6=${EXT_V6}" >> "$GITHUB_ENV"
       - name: Run dual-stack Kubernetes Cilium egress verification (fail if IPv4 or IPv6 untested)
         run: |
           set -euo pipefail
