@@ -52,6 +52,37 @@ require_ipv6_kernel() {
     }
 }
 
+_NETNS_WORKER=""
+_NETNS_PROXY=""
+_NETNS_TARGET=""
+_NETNS_TLS_DIR=""
+_NETNS_TARGET_PID=""
+_NETNS_PROXY_PID=""
+
+cleanup_netns() {
+    set +eu
+    for pid_var in "$_NETNS_TARGET_PID" "$_NETNS_PROXY_PID"; do
+        if [[ -n "${pid_var:-}" ]]; then
+            kill "$pid_var" >/dev/null 2>&1 || true
+            wait "$pid_var" >/dev/null 2>&1 || true
+        fi
+    done
+    for ns in "${_NETNS_WORKER:-}" "${_NETNS_PROXY:-}" "${_NETNS_TARGET:-}"; do
+        if [[ -n "$ns" ]]; then
+            for npid in $(ip netns pids "$ns" 2>/dev/null || true); do
+                kill -KILL "$npid" >/dev/null 2>&1 || true
+            done
+            ip netns del "$ns" >/dev/null 2>&1 || true
+        fi
+    done
+    if [[ -n "${_NETNS_TLS_DIR:-}" && -d "${_NETNS_TLS_DIR:-}" ]]; then
+        rm -rf "$_NETNS_TLS_DIR" >/dev/null 2>&1 || true
+    fi
+    _NETNS_TARGET_PID=""
+    _NETNS_PROXY_PID=""
+    _NETNS_TLS_DIR=""
+}
+
 run_netns_verification() {
     if [[ "$(uname -s)" != "Linux" ]]; then
         echo "ERROR: Linux network namespaces require a Linux kernel (current OS: $(uname -s))."
@@ -69,22 +100,14 @@ run_netns_verification() {
     local NS_WORKER="pr_worker_$$"
     local NS_PROXY="pr_proxy_$$"
     local NS_TARGET="pr_target_$$"
+    _NETNS_WORKER="$NS_WORKER"
+    _NETNS_PROXY="$NS_PROXY"
+    _NETNS_TARGET="$NS_TARGET"
+    trap cleanup_netns EXIT
+
     local TMP_TLS_DIR=""
-    local TARGET_PID=""
-    local PROXY_HEALTH_PID=""
-
-    cleanup() {
-        set +e
-        [[ -n "$TARGET_PID" ]] && kill "$TARGET_PID" >/dev/null 2>&1 || true
-        [[ -n "$PROXY_HEALTH_PID" ]] && kill "$PROXY_HEALTH_PID" >/dev/null 2>&1 || true
-        [[ -n "$TMP_TLS_DIR" && -d "$TMP_TLS_DIR" ]] && rm -rf "$TMP_TLS_DIR"
-        ip netns del "$NS_WORKER" >/dev/null 2>&1 || true
-        ip netns del "$NS_PROXY" >/dev/null 2>&1 || true
-        ip netns del "$NS_TARGET" >/dev/null 2>&1 || true
-    }
-    trap cleanup EXIT
-
     TMP_TLS_DIR="$(mktemp -d)"
+    _NETNS_TLS_DIR="$TMP_TLS_DIR"
 
     echo "[1/8] Generating ephemeral TLS SAN cert (target.proofrail.test, 198.51.100.2, 2001:db8:100::2)..."
     python3 - "$TMP_TLS_DIR" <<'PY'
@@ -212,7 +235,7 @@ PY
     done
 
     echo "[4/8] Starting dual-stack proxy listeners (8443) and TLS target listeners (443)..."
-    ip netns exec "$NS_PROXY" python3 - <<'PY' &
+    ip netns exec "$NS_PROXY" python3 - <<'PY' </dev/null >/dev/null 2>&1 &
 import socket, threading
 
 def serve_proxy(family, bind_addr):
@@ -232,9 +255,9 @@ t4.start()
 t6.start()
 t4.join()
 PY
-    PROXY_HEALTH_PID=$!
+    _NETNS_PROXY_PID=$!
 
-    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY' &
+    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY' </dev/null >/dev/null 2>&1 &
 import socket, ssl, sys, threading
 
 tls_dir = sys.argv[1]
@@ -272,7 +295,7 @@ t4.start()
 t6.start()
 t4.join()
 PY
-    TARGET_PID=$!
+    _NETNS_TARGET_PID=$!
     sleep 0.7
 
     # Verify target TLS listeners are live inside NS_TARGET so worker failures cannot be misattributed to down listeners
@@ -438,14 +461,15 @@ PY
     ip netns exec "$NS_PROXY" ip6tables -L OUTPUT -v -n --line-numbers | head -n 6
 
     echo "[PROOFRAIL M3-01 P0-14A] ALL LINUX KERNEL IPv4 + IPv6 ISOLATION CHECKS PASSED."
+    cleanup_netns
 }
 
 run_docker_verification() {
     local COMPOSE_FILE="docker/compose/docker-compose.egress-boundary.yml"
     echo "[1/4] Validating Docker Compose config ($COMPOSE_FILE)..."
     docker compose -f "$COMPOSE_FILE" config -q
-    echo "[2/4] Starting isolated containers..."
-    docker compose -f "$COMPOSE_FILE" up -d
+    echo "[2/4] Building and starting isolated containers..."
+    docker compose -f "$COMPOSE_FILE" up -d --build
     trap 'docker compose -f docker/compose/docker-compose.egress-boundary.yml down -v' EXIT
 
     echo "[3/4] Testing direct external egress from proofrail-worker container (MUST FAIL)..."
@@ -467,12 +491,28 @@ for label, fam, target_ip in (
         s.close()
 PY
     echo "[4/4] Verifying worker -> proofrail-egress-proxy:8443 reachability..."
-    docker exec proofrail-worker python - <<'PY'
-import urllib.request
-with urllib.request.urlopen("http://proofrail-egress-proxy:8443/egress/v1/health", timeout=5) as r:
-    assert r.status == 200
-print("PASS: Worker reaches proofrail-egress-proxy:8443 cleanly.")
+    if ! docker exec proofrail-worker python - <<'PY'
+import sys, time, urllib.request
+
+last_err = None
+for _ in range(30):
+    try:
+        with urllib.request.urlopen("http://proofrail-egress-proxy:8443/egress/v1/health", timeout=3) as r:
+            if r.status == 200:
+                print("PASS: Worker reaches proofrail-egress-proxy:8443 cleanly.")
+                sys.exit(0)
+    except Exception as exc:
+        last_err = exc
+    time.sleep(1)
+
+print(f"FAILURE: proofrail-egress-proxy:8443 did not become healthy in time: {last_err}", file=sys.stderr)
+sys.exit(1)
 PY
+    then
+        docker compose -f "$COMPOSE_FILE" ps || true
+        docker compose -f "$COMPOSE_FILE" logs --tail=60 proofrail-egress-proxy proofrail-worker || true
+        exit 1
+    fi
 }
 
 run_k8s_cni_verification() {
@@ -499,8 +539,8 @@ run_k8s_cni_verification() {
     local MONITOR_PIDS=""
 
     cleanup_k8s() {
-        set +e
-        for mpid in $MONITOR_PIDS; do
+        set +eu
+        for mpid in ${MONITOR_PIDS:-}; do
             kill "$mpid" >/dev/null 2>&1 || true
         done
         kubectl delete svc -n "$NAMESPACE" "$TARGET_SVC" --ignore-not-found --wait=false >/dev/null 2>&1 || true

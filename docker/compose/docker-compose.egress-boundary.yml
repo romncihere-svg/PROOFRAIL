@@ -31,6 +31,14 @@ services:
       POSTGRES_DB: proofrail
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres_dev_password
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - ../../docker/postgres/init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d proofrail"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     ports:
       - "5432:5432"
 
@@ -39,6 +47,11 @@ services:
     container_name: proofrail-redis
     networks:
       - internal_isolated
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     ports:
       - "6379:6379"
 
@@ -50,15 +63,19 @@ services:
     # Worker is strictly isolated: NO access to external_egress network
     networks:
       - internal_isolated
+    command: ["python", "-c", "import time; time.sleep(600)"]
     environment:
-      ENVIRONMENT: production
+      ENVIRONMENT: ${PROOFRAIL_COMPOSE_ENV:-testing}
       DATABASE_HOST: proofrail-postgres
       REDIS_HOST: proofrail-redis
       EGRESS_PROXY_URL: http://proofrail-egress-proxy:8443
     depends_on:
-      - proofrail-postgres
-      - proofrail-redis
-      - proofrail-egress-proxy
+      proofrail-postgres:
+        condition: service_healthy
+      proofrail-redis:
+        condition: service_healthy
+      proofrail-egress-proxy:
+        condition: service_started
 
   proofrail-egress-proxy:
     build:
@@ -69,11 +86,19 @@ services:
     networks:
       - internal_isolated
       - external_egress
+    command: ["uvicorn", "proofrail.egress.proxy:app", "--host", "0.0.0.0", "--port", "8443"]
     environment:
-      ENVIRONMENT: production
+      ENVIRONMENT: ${PROOFRAIL_COMPOSE_ENV:-testing}
       DATABASE_HOST: proofrail-postgres
+      REDIS_HOST: proofrail-redis
       PROXY_ID: proofrail-egress-proxy-01
+      SECRET_KEY: compose_egress_demo_jwt_secret_key_for_ci_32bytes_min
+      INTERNAL_AUTH_KEY_ID: compose-demo-key
+      INTERNAL_AUTH_SECRET: compose_egress_demo_internal_auth_secret_32b_min
     ports:
       - "8443:8443"
     depends_on:
-      - proofrail-postgres
+      proofrail-postgres:
+        condition: service_healthy
+      proofrail-redis:
+        condition: service_healthy

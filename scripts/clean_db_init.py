@@ -1,5 +1,6 @@
 """Script to cleanly initialize and reset PROOFRAIL PostgreSQL databases and Redis."""
 
+import re
 from pathlib import Path
 
 import psycopg
@@ -44,16 +45,8 @@ def clean_database_init() -> None:
         db_conn_str = f"postgresql://postgres:postgres@localhost:5432/{dbname}"
         with psycopg.connect(db_conn_str, autocommit=True) as conn:
             with conn.cursor() as cur:
-                # Replace database name references if any in sql
-                sql_to_run = init_sql.replace("proofrail", dbname)
-                # Note: role names proofrail_* must remain the same
-                sql_to_run = sql_to_run.replace(f"{dbname}_migrator", "proofrail_migrator")
-                sql_to_run = sql_to_run.replace(f"{dbname}_app", "proofrail_app")
-                sql_to_run = sql_to_run.replace(f"{dbname}_auth", "proofrail_auth")
-                sql_to_run = sql_to_run.replace(
-                    f"{dbname}_identity_fn_owner", "proofrail_identity_fn_owner"
-                )
-                sql_to_run = sql_to_run.replace(f"{dbname}_admin", "proofrail_admin")
+                # Replace standalone database name only (never alter role names or passwords)
+                sql_to_run = re.sub(r"\bproofrail\b", dbname, init_sql)
                 cur.execute(sql_to_run)
                 print(f"      Executed init-db.sql on {dbname}.")
 

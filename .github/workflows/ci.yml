@@ -15,6 +15,7 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_ci_password
+          POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: proofrail_test
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 5
@@ -88,7 +89,7 @@ jobs:
           bash scripts/verify_linux_egress_isolation.sh --mode docker 2>&1 | tee artifacts/docker/docker-verification.log
           grep -q "Worker reaches proofrail-egress-proxy:8443" artifacts/docker/docker-verification.log
       - name: Upload Linux & Docker firewall verification artifacts
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: linux-netns-docker-isolation-evidence
@@ -105,17 +106,60 @@ jobs:
           sudo sysctl -w net.ipv6.conf.all.disable_ipv6=0
           sudo sysctl -w net.ipv6.conf.default.disable_ipv6=0
           sudo sysctl -w net.ipv6.conf.all.forwarding=1
-      - name: Install kubectl, Kind, and Cilium CLI
+      - name: Install kubectl, Kind, and Cilium CLI (pinned versions & SHA-256 verified)
         run: |
-          curl -fsSLo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
-          chmod +x /usr/local/bin/kind
-          curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-          chmod +x /usr/local/bin/kubectl
-          curl -fsSL https://raw.githubusercontent.com/cilium/cilium-cli/main/stable.txt -o cilium-version.txt
-          CILIUM_CLI_VERSION="$(cat cilium-version.txt)"
-          curl -L --fail --remote-name-all "https://github.com/cilium/cilium-cli/releases/download/${CILIUM_CLI_VERSION}/cilium-linux-amd64.tar.gz"
-          sudo tar xzvfC cilium-linux-amd64.tar.gz /usr/local/bin
-          rm -f cilium-linux-amd64.tar.gz cilium-version.txt
+          set -euo pipefail
+          KIND_VERSION="v0.26.0"
+          KIND_SHA256="d445b44c28297bc23fd67e51cc24bb294ae7b977712be2d4d312883d0835829b"
+          KUBECTL_VERSION="v1.32.3"
+          KUBECTL_SHA256="ab209d0c5134b61486a0486585604a616a5bb2fc07df46d304b3c95817b2d79f"
+          CILIUM_CLI_VERSION="v0.18.3"
+          CILIUM_SHA256="5fe565f3b98b5846b867319aa76bc057fca37894d80db56edc20e4e809d10b25"
+
+          TMP_BIN_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_BIN_DIR"' EXIT
+
+          download_verified() {
+            local name="$1"
+            local url="$2"
+            local expected_sha="$3"
+            local dest="$4"
+            local code
+            code="$(curl -sSL -w '%{http_code}' -o "$dest" "$url")"
+            if [[ "$code" != "200" ]]; then
+              echo "ERROR: Download failed for $name from $url (HTTP status=$code)" >&2
+              head -c 512 "$dest" >&2 || true
+              return 1
+            fi
+            echo "${expected_sha}  ${dest}" | sha256sum -c -
+          }
+
+          download_verified \
+            "kind ${KIND_VERSION}" \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64" \
+            "$KIND_SHA256" \
+            "${TMP_BIN_DIR}/kind"
+          sudo install -m 0755 "${TMP_BIN_DIR}/kind" /usr/local/bin/kind
+
+          download_verified \
+            "kubectl ${KUBECTL_VERSION}" \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            "$KUBECTL_SHA256" \
+            "${TMP_BIN_DIR}/kubectl"
+          sudo install -m 0755 "${TMP_BIN_DIR}/kubectl" /usr/local/bin/kubectl
+
+          download_verified \
+            "cilium-cli ${CILIUM_CLI_VERSION}" \
+            "https://github.com/cilium/cilium-cli/releases/download/${CILIUM_CLI_VERSION}/cilium-linux-amd64.tar.gz" \
+            "$CILIUM_SHA256" \
+            "${TMP_BIN_DIR}/cilium-linux-amd64.tar.gz"
+          tar -xzf "${TMP_BIN_DIR}/cilium-linux-amd64.tar.gz" -C "${TMP_BIN_DIR}"
+          test -f "${TMP_BIN_DIR}/cilium"
+          sudo install -m 0755 "${TMP_BIN_DIR}/cilium" /usr/local/bin/cilium
+
+          kind version
+          kubectl version --client
+          cilium version --client
       - name: Build local PROOFRAIL image & load into Dual-Stack Kind Cluster with Cilium
         run: |
           set -euo pipefail
@@ -136,6 +180,7 @@ jobs:
           cilium install \
             --set ipv6.enabled=true \
             --set ipam.mode=kubernetes \
+            --set kubeProxyReplacement=true \
             --set hubble.enabled=true \
             --set hubble.relay.enabled=true \
             --wait
@@ -207,15 +252,16 @@ jobs:
           grep -q "IPv6" artifacts/k8s/k8s-cni-verification.log
           grep -q "ALL KUBERNETES DUAL-STACK CNI & ATTRIBUTABLE POLICY CHECKS PASSED" artifacts/k8s/k8s-cni-verification.log
       - name: Collect Cilium policy verdicts, counters, and endpoint lists
-        if: always()
+        if: success()
         run: |
+          set -euo pipefail
           for p in $(kubectl get pods -n kube-system -l k8s-app=cilium -o name); do
             echo "=== $p ===" >> artifacts/k8s/cilium-state.log
-            kubectl exec -n kube-system "$p" -- cilium-dbg policy get >> artifacts/k8s/cilium-state.log 2>&1 || true
-            kubectl exec -n kube-system "$p" -- cilium-dbg metrics list >> artifacts/k8s/cilium-metrics.log 2>&1 || true
+            kubectl exec -n kube-system "$p" -- cilium-dbg policy get >> artifacts/k8s/cilium-state.log 2>&1
+            kubectl exec -n kube-system "$p" -- cilium-dbg metrics list >> artifacts/k8s/cilium-metrics.log 2>&1
           done
       - name: Upload dual-stack Cilium verification evidence artifacts
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: k8s-dual-stack-cilium-evidence
