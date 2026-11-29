@@ -1,0 +1,28 @@
+groups:
+  - name: proofrail-slo-alerts
+    rules:
+      - alert: ProofrailHighQuarantineRate
+        expr: increase(proofrail_quarantine_events_total{action="engage"}[5m]) > 5
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Spike in PROOFRAIL Tier-3 Quarantined Actions"
+          description: "Multiple actions entered UNKNOWN quarantine within 5 minutes."
+
+      - alert: ProofrailIngressLatencyHigh
+        expr: histogram_quantile(0.99, rate(proofrail_ingress_latency_seconds_bucket[5m])) > 0.25
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PROOFRAIL p99 ingress latency exceeds 250ms SLO"
+
+      - alert: ProofrailEvidenceDiscoveryFailing
+        expr: proofrail_evidence_discovery_consecutive_failures >= 2 or increase(proofrail_evidence_discovery_failures_total[5m]) > 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Evidence batch committer tenant discovery failing"
+          description: "Durable pending-evidence tenant discovery is failing; new evidence batches may remain uncommitted."

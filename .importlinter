@@ -1,0 +1,36 @@
+[importlinter]
+root_package = proofrail
+
+[importlinter:contract:1]
+name = Domain isolation - idempotency cannot depend on API or egress layers
+type = forbidden
+source_modules =
+    proofrail.idempotency
+forbidden_modules =
+    proofrail.api
+    proofrail.egress
+    proofrail.mcp
+
+[importlinter:contract:2]
+name = Domain isolation - policy engine cannot depend on API routes or recovery
+type = forbidden
+source_modules =
+    proofrail.policy.engine
+forbidden_modules =
+    proofrail.api
+    proofrail.recovery
+    proofrail.egress
+
+[importlinter:contract:3]
+name = Domain isolation - core modules cannot depend on domain or API modules
+type = forbidden
+source_modules =
+    proofrail.core
+forbidden_modules =
+    proofrail.api
+    proofrail.approval
+    proofrail.recovery
+    proofrail.verification
+    proofrail.evidence
+    proofrail.orchestration
+    proofrail.mcp

@@ -1,0 +1,178 @@
+<USER_REQUEST>
+# PROOFRAIL M3-01 — Controlled Egress Proxy & Physical Dispatch Boundary
+
+## Objective
+
+Implement the physical outbound execution boundary defined by DEC-17 in `FINAL_IMPLEMENTATION_READINESS.md`.
+
+M2's database-level dispatch eligibility check is not a physical execution boundary. Workers must not be able to bypass PROOFRAIL and directly mutate external targets.
+
+Build the controlled egress proxy using the existing `ActionDispatchGate`, `EgressJournal`, fencing, authorization, and protected payload architecture.
+
+Do not redesign or replace existing M2 security controls.
+
+## 1. Architecture
+
+Create a dedicated `proofrail-egress-proxy` service.
+
+Responsibilities:
+- Authenticate dispatch requests from trusted workers.
+- Retrieve and validate authoritative dispatch authorization.
+- Enforce tenant, action, worker-instance, lease, and fencing-token ownership.
+- Retrieve protected payloads through the dedicated dispatcher trust boundary.
+- Validate the target endpoint against registered provider capabilities and allowlists.
+- Enforce the durable dispatch gate before any outbound mutation.
+- Record every transmission in `execution.egress_journal`.
+- Return sanitized transmission outcomes.
+
+Workers must never receive unrestricted outbound mutation capability.
+
+## 2. Five-step transmission protocol
+
+Implement the following ordered protocol:
+
+1. `TX_AUTHORIZE_GATE`
+   - Acquire the durable per-action gate transactionally.
+   - Verify the active fencing token and authorization.
+   - Persist `TRANSMISSION_AUTHORIZED` before network transmission.
+
+2. `CONNECTING`
+   - Establish TCP/TLS connection without transmitting the HTTP mutation payload.
+   - Revalidate gate ownership and fencing.
+
+3. `TX_START_TRANSMISSION`
+   - Transactionally verify the gate remains authorized.
+   - Persist the transmission-start state before writing the request.
+
+4. Socket write
+   - The proxy alone writes the outbound HTTP request.
+   - Bind the transmission to the exact action, operation ID, payload digest, endpoint, journal ID, and fencing token.
+
+5. `TX_RELEASE_GATE`
+   - Record the resulting transmission state.
+   - Release the gate only when release is demonstrably safe.
+   - Ambiguous outcomes must remain quarantined.
+
+Do not treat a successful database authorization check as proof that a network mutation was transmitted.
+
+## 3. Critical safety invariants
+
+- A worker cannot call external mutation endpoints directly.
+- A worker cannot impersonate another worker or tenant.
+- A stale fencing token cannot authorize transmission.
+- An expired heartbeat is not proof that the proxy process has died.
+- A gate in `TRANSMISSION_AUTHORIZED` or `TRANSMITTED_AMBIGUOUS` must never be released merely because the target currently appears unchanged.
+- Never blindly retry an ambiguous external mutation.
+- Never release a quarantined gate without the required isolation, credential-containment, target-reconciliation, and transactional audit evidence.
+- Fail closed on proxy, database, authorization, or journal failures.
+
+Implement the standardized four-part evidence bundle required by DEC-17 for any recovery operation that releases a quarantined gate.
+
+## 4. Universal proxy enforcement
+
+All outbound mutations across capability Classes 1, 2, and 3 must use the proxy.
+
+Implement infrastructure enforcement:
+- Worker outbound internet access denied by default.
+- Worker access to the proxy explicitly permitted.
+- Required internal infrastructure access remains available.
+- Direct worker-to-target mutation attempts are blocked.
+- Proxy identity and service credentials are separate from worker credentials.
+
+Do not claim universal enforcement if only application-level routing is implemented. Include machine-verifiable infrastructure policy and tests.
+
+## 5. Provider capability validation
+
+Use endpoint-specific provider capability declarations.
+
+Validate:
+- Allowed scheme, host, port, and endpoint.
+- HTTP method.
+- Supported idempotency behavior.
+- Payload digest and operation identity.
+- Request size and timeout limits.
+- Redirect behavior (must not bypass the allowlist).
+- Credential scope.
+
+Reject unknown or unregistered endpoints.
+
+## 6. Database and security
+
+Reuse existing tables and migrations where appropriate:
+- `execution.action_dispatch_gates`
+- `execution.egress_journal`
+- `execution.fencing_coordination`
+- `execution.protected_dispatch_payloads`
+
+Add forward-only migrations only where required.
+
+Use dedicated least-privilege database permissions for the proxy. Preserve forced tenant RLS and existing application/dispatcher separation.
+
+Never expose raw protected payloads or credentials in logs, responses, or ordinary worker APIs.
+
+## 7. Required tests
+
+Implement real integration tests covering:
+
+1. Valid proxy-mediated mutation.
+2. Direct worker egress blocked by infrastructure policy.
+3. Invalid tenant or worker identity rejected.
+4. Stale fencing token rejected.
+5. Gate acquisition race between two workers.
+6. Proxy crash after gate authorization but before socket write.
+7. Proxy crash after socket write with ambiguous target outcome.
+8. Heartbeat expiration without process-death evidence.
+9. Credential revocation without process/network isolation.
+10. Target reconciliation showing unchanged state.
+11. Gate remains locked when the four-part evidence bundle is incomplete.
+12. Safe gate release when all required evidence is verified.
+13. Redirect to an unapproved host rejected.
+14. Payload digest mismatch rejected.
+15. All three provider capability classes use the same physical boundary.
+
+Tests must verify actual database state and network enforcement, not merely mock successful proxy responses.
+
+## 8. Validation
+
+Run:
+- Full existing test suite.
+- New proxy unit and integration tests.
+- PostgreSQL RLS and role-permission tests.
+- Real network isolation tests.
+- Ruff lint and format.
+- Strict Mypy.
+- Alembic upgrade and downgrade safety checks.
+- Docker Compose validation.
+- Infrastructure policy validation.
+
+Clearly distinguish mocked tests from real network-boundary tests.
+
+## 9. Deliverables
+
+Provide:
+1. Updated source ZIP.
+2. Updated final ZIP.
+3. Execution log.
+4. Validation report.
+5. Architecture diagram of the worker → proxy → external target boundary.
+6. Explicit list of any infrastructure enforcement that cannot be demonstrated locally.
+
+Source and final ZIPs must be byte-identical. Exclude `.venv`, caches, secrets, and generated artifacts.
+
+Do not claim production readiness based only on unit tests.
+
+Stop after M3-01. Do not begin compensation sagas, benchmarks, MCP, dashboard, or unrelated work.
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-11-26T01:16:21+05:30.
+
+The user's current state is as follows:
+Active Document: c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\ARCHITECTURE_REVIEW.md (LANGUAGE_UNSPECIFIED)
+Cursor is on line: 29
+Other open documents:
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\tests\integration\test_migrations_offline.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\migrations\versions\0020_p1_protected_payload_storage.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\tests\integration\test_payload_sanitization.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\src\proofrail\core\sanitizer.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\docs\M2_EXECUTION_LOG.txt (LANGUAGE_UNSPECIFIED)
+</ADDITIONAL_METADATA>

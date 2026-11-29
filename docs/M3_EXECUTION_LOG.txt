@@ -1,0 +1,97 @@
+================================================================================
+PROOFRAIL M3-01 P0-19 VERIFIABLE POLICY TABLE IDENTITY EXECUTION LOG
+Date: 2026-11-27
+Host Platform: Microsoft Windows 10 Pro x64 (win32, Build 19045)
+Python Runtime: 3.12.10 (.venv\Scripts\python.exe)
+PostgreSQL: 16.6 (localhost:5432, database=proofrail_test, ENVIRONMENT=testing)
+Redis: 5.0.14.1 (localhost:6379)
+================================================================================
+
+[STEP 1: Ruff Formatting & Lint Verification]
+Commands:
+  .venv\Scripts\ruff.exe format src/proofrail tests scripts/cni_evidence_verifier.py
+  .venv\Scripts\ruff.exe check src/proofrail tests scripts/cni_evidence_verifier.py
+  .venv\Scripts\ruff.exe format --check src/proofrail tests scripts/cni_evidence_verifier.py
+  .venv\Scripts\ruff.exe check src/proofrail tests scripts/cni_evidence_verifier.py
+Exit Code: 0
+Output:
+  1 file reformatted, 97 files left unchanged
+  98 files already formatted
+  All checks passed!
+
+[STEP 2: Static Type Checking (mypy --strict)]
+Command:
+  .venv\Scripts\mypy.exe --strict src/proofrail scripts/cni_evidence_verifier.py
+Exit Code: 0
+Output:
+  Success: no issues found in 47 source files
+
+[STEP 3: Shell Script LF Normalization & Syntax Check (Windows Git Bash — syntax only)]
+File: scripts/verify_linux_egress_isolation.sh (LF normalized, 50310 bytes, has_cr: False)
+Command:
+  "C:\Program Files\Git\bin\bash.exe" -n scripts/verify_linux_egress_isolation.sh
+Exit Code: 0
+Output:
+  bash -n EXIT:0 (Windows Git Bash syntax check only, NOT Linux/K8s runtime execution)
+
+[STEP 4: Alembic Migration 0023 Downgrade / Upgrade Roundtrip Verification]
+Commands:
+  $env:ENVIRONMENT="testing"; $env:DATABASE_NAME="proofrail_test"
+  .venv\Scripts\python.exe -m alembic -x test_db=true downgrade 0022_m3_egress_proxy_role
+  .venv\Scripts\python.exe -m alembic -x test_db=true upgrade head
+Exit Code: 0
+Output:
+  INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+  INFO  [alembic.runtime.migration] Will assume transactional DDL.
+  INFO  [alembic.runtime.migration] Running downgrade 0023_m3_authority_persistence -> 0022_m3_egress_proxy_role, Migration 0023: Independent Evidence Authority & Durable Credential Authority Persistence (M3-01 P0-07 / P0-08).
+  INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+  INFO  [alembic.runtime.migration] Will assume transactional DDL.
+  INFO  [alembic.runtime.migration] Running upgrade 0022_m3_egress_proxy_role -> 0023_m3_authority_persistence, Migration 0023: Independent Evidence Authority & Durable Credential Authority Persistence (M3-01 P0-07 / P0-08).
+  ALEMBIC_ROUNDTRIP:0
+
+[STEP 5: Full Pytest Suite]
+Command:
+  $env:ENVIRONMENT="testing"; $env:DATABASE_NAME="proofrail_test"; .venv\Scripts\python.exe -m pytest -v
+Exit Code: 0
+Summary:
+  collected 528 items
+  527 passed, 1 skipped in 171.99s (0:02:51)
+Skipped Test Detail:
+  tests/integration/test_worker_instance_identity.py::test_06_fork_children_receive_unique_identities SKIPPED
+  Reason: os.fork() is unavailable on Windows (win32); POSIX-only multi-process fork check.
+
+Highlights (all passing in final run):
+  - tests/integration/test_cni_attribution.py: 11/11 PASSED (P0-16, P0-17 strict OpenFlow src+dst+port attribution, P0-18 Calico/kube-router flow-log attribution, and P0-19 verifiable policy-table identity negative/positive matrix)
+  - tests/integration/test_egress_proxy.py: 52/52 PASSED (test_01 through test_52)
+    - test_45: P0-07 Ed25519 evidence authority & anti-replay (test doubles + real DB)
+    - test_46: P0-08 Durable CA restart, expiry, Vault HTTP signed revocation (httpx.MockTransport + real DB)
+    - test_47: P0-09 Production SSRF enforcement (patched DNS)
+    - test_48: P0-10 K8s NetworkPolicy YAML & iptables/ip6tables script audit
+    - test_49: P0-11 Production provider manifest startup & dispatch validation
+    - test_50: P0-12 External CA enforcement (prohibits postgres & pr-egress-*, HTTPS, health check, signed revocation)
+    - test_51: P0-13 Authoritative DB identity provisioning, mandatory readiness, zero in-memory fallback, key rotation, DB outage
+    - test_52: P0-14A / P0-15 / P0-16..19 Special-purpose CIDRs & fail-closed Linux/K8s script audit (NOT Linux/K8s runtime)
+  - tests/unit/test_config.py: all tests PASSED
+  - tests/integration/test_tenant_isolation.py: all tests PASSED
+  - tests/integration/test_rls_inventory.py: all tests PASSED
+  - tests/integration/test_real_postgres.py: all tests PASSED
+
+[STEP 6: Host Infrastructure Probe for P0-14B & P0-07/P0-08 External Services — BLOCKED / UNAVAILABLE ON HOST]
+Probed host capabilities on Microsoft Windows 10 Pro (Build 19045):
+  - vault: NOT FOUND
+  - docker: NOT FOUND
+  - podman: NOT FOUND
+  - kubectl: NOT FOUND
+  - helm: NOT FOUND
+  - cilium: NOT FOUND
+  - calicoctl: NOT FOUND
+  - wsl: executable present, no Linux distribution installed (wsl -l -v exit code 1)
+  - Host OS: Microsoft Windows 10 Pro x64 (no Linux kernel, iptables/ip6tables, network namespaces, or CNI cluster)
+Blocked Items:
+  - P0-14B: Actual Linux execution of scripts/verify_linux_egress_isolation.sh (--mode netns, --mode docker, --mode k8s)
+  - P0-07 / P0-08 live external dependencies: Deployed external HashiCorp Vault HTTP lease/signed-revocation service and live independent external Ed25519 signer daemons (host, Cilium, BMC/STONITH, probe verifier, operator hardware keys)
+Required commands on target Linux / Kubernetes CNI environment:
+  sudo ./scripts/verify_linux_egress_isolation.sh --mode netns
+  ./scripts/verify_linux_egress_isolation.sh --mode docker
+  ./scripts/verify_linux_egress_isolation.sh --mode k8s proofrail
+================================================================================

@@ -1,0 +1,228 @@
+================================================================================
+PROOFRAIL MILESTONE 1 — FINAL EXECUTION GATE COMMAND LOGS
+Date: 2026-11-22T02:06:18+05:30
+Host: Windows 64-bit (Visual C++ 1942 build)
+Python: 3.12.10 (.venv)
+PostgreSQL: 16.6 (localhost:5432, clean cluster)
+Redis: 7.2 (localhost:6379, clean flushed instance)
+================================================================================
+
+[COMMAND 1: Clean Database & Redis Reset]
+Exact Command: & .venv\Scripts\python.exe scripts/clean_db_init.py
+Exit Code: 0
+Execution Duration: 1437 ms (1.44s)
+Passed: 4/4 phases | Failed: 0 | Skipped: 0
+Standard Output:
+[1/4] Resetting Redis to clean state...
+      Redis flushall completed.
+[2/4] Initializing clean PostgreSQL databases...
+      Re-created database proofrail.
+      Re-created database proofrail_test.
+      Executed init-db.sql on proofrail.
+      Executed init-db.sql on proofrail_test.
+Clean database initialization completed successfully.
+
+--------------------------------------------------------------------------------
+
+[COMMAND 2A: Complete Alembic Migration Chain (Development Database proofrail)]
+Exact Command: $env:ENVIRONMENT="development"; & .venv\Scripts\alembic.exe upgrade head
+Exit Code: 0
+Execution Duration: 1194 ms (1.19s)
+Passed: 8 migrations | Failed: 0 | Skipped: 0
+Standard Output:
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial_schema, Initial PROOFRAIL multi-schema relational architecture.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial_schema -> 0002_identity_m1, Identity schema additions for Milestone 1.
+INFO  [alembic.runtime.migration] Running upgrade 0002_identity_m1 -> 0003_m1_security_remediation, M1 Security Remediation: Strict RLS, Tenant Memberships, Invitations, and Security Definer Lookups.
+INFO  [alembic.runtime.migration] Running upgrade 0003_m1_security_remediation -> 0004_m1_function_security, M1 Security Remediation 3: Function Owner Role, Dedicated Privileges, Validated Interfaces.
+INFO  [alembic.runtime.migration] Running upgrade 0004_m1_function_security -> 0005_m1_credential_isolation, M1 Security Remediation 5 & 6: Credential Isolation, DML Privilege Elimination, and Controlled State Transitions.
+INFO  [alembic.runtime.migration] Running upgrade 0005_m1_credential_isolation -> 0006_m1_privilege_hardening, M1 Security Remediation 7: Final Database Privilege Hardening.
+INFO  [alembic.runtime.migration] Running upgrade 0006_m1_privilege_hardening -> 0007_m1_privilege_cleanup, M1 Security Remediation 8: Complete Table-Level Privilege Revocation.
+INFO  [alembic.runtime.migration] Running upgrade 0007_m1_privilege_cleanup -> 0008_m1_admin_auth_hardening, M1 Security Remediation 9 & 10: Secure Administrative SECURITY DEFINER Function Authorization.
+
+--------------------------------------------------------------------------------
+
+[COMMAND 2B: Complete Alembic Migration Chain (Test Database proofrail_test)]
+Exact Command: $env:ENVIRONMENT="testing"; $env:DATABASE_NAME="proofrail_test"; & .venv\Scripts\alembic.exe upgrade head
+Exit Code: 0
+Execution Duration: 1138 ms (1.14s)
+Passed: 8 migrations | Failed: 0 | Skipped: 0
+Standard Output:
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial_schema, Initial PROOFRAIL multi-schema relational architecture.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial_schema -> 0002_identity_m1, Identity schema additions for Milestone 1.
+INFO  [alembic.runtime.migration] Running upgrade 0002_identity_m1 -> 0003_m1_security_remediation, M1 Security Remediation: Strict RLS, Tenant Memberships, Invitations, and Security Definer Lookups.
+INFO  [alembic.runtime.migration] Running upgrade 0003_m1_security_remediation -> 0004_m1_function_security, M1 Security Remediation 3: Function Owner Role, Dedicated Privileges, Validated Interfaces.
+INFO  [alembic.runtime.migration] Running upgrade 0004_m1_function_security -> 0005_m1_credential_isolation, M1 Security Remediation 5 & 6: Credential Isolation, DML Privilege Elimination, and Controlled State Transitions.
+INFO  [alembic.runtime.migration] Running upgrade 0005_m1_credential_isolation -> 0006_m1_privilege_hardening, M1 Security Remediation 7: Final Database Privilege Hardening.
+INFO  [alembic.runtime.migration] Running upgrade 0006_m1_privilege_hardening -> 0007_m1_privilege_cleanup, M1 Security Remediation 8: Complete Table-Level Privilege Revocation.
+INFO  [alembic.runtime.migration] Running upgrade 0007_m1_privilege_cleanup -> 0008_m1_admin_auth_hardening, M1 Security Remediation 9 & 10: Secure Administrative SECURITY DEFINER Function Authorization.
+
+--------------------------------------------------------------------------------
+
+[COMMAND 3: Database Roles, Privileges, RLS and Tenant Isolation Tests]
+Exact Command: & .venv\Scripts\pytest.exe tests/integration/test_function_privileges.py tests/integration/test_real_postgres.py tests/integration/test_rls_inventory.py tests/integration/test_tenant_isolation.py -v
+Exit Code: 0
+Execution Duration: 4030 ms (4.03s pytest runtime, 5536 ms process time)
+Passed: 59 | Failed: 0 | Skipped: 0
+Standard Output:
+collected 59 items
+tests/integration/test_function_privileges.py (39 tests: PASSED)
+tests/integration/test_real_postgres.py (10 tests: PASSED)
+tests/integration/test_rls_inventory.py (3 tests: PASSED)
+tests/integration/test_tenant_isolation.py (7 tests: PASSED)
+59 passed in 4.03s
+
+--------------------------------------------------------------------------------
+
+[COMMAND 4: JWT Authentication and Authorization Tests]
+Exact Command: & .venv\Scripts\pytest.exe tests/integration/test_identity_auth.py -v
+Exit Code: 0
+Execution Duration: 9380 ms (9.38s pytest runtime, 10821 ms process time)
+Passed: 30 | Failed: 0 | Skipped: 0
+Standard Output:
+collected 30 items
+tests/integration/test_identity_auth.py::test_01_valid_agent_api_key PASSED
+tests/integration/test_identity_auth.py::test_02_invalid_api_key PASSED
+tests/integration/test_identity_auth.py::test_03_expired_api_key PASSED
+tests/integration/test_identity_auth.py::test_04_revoked_api_key PASSED
+tests/integration/test_identity_auth.py::test_05_rotated_api_key_lifecycle PASSED
+tests/integration/test_identity_auth.py::test_06_valid_human_authentication PASSED
+tests/integration/test_identity_auth.py::test_07_invalid_password_and_lockout_tracking PASSED
+tests/integration/test_identity_auth.py::test_08_expired_session_token PASSED
+tests/integration/test_identity_auth.py::test_09_cross_tenant_access_denial PASSED
+tests/integration/test_identity_auth.py::test_10_cross_environment_access_denial PASSED
+tests/integration/test_identity_auth.py::test_11_forged_tenant_header_rejection PASSED
+tests/integration/test_identity_auth.py::test_12_forged_principal_header_rejected_in_production PASSED
+tests/integration/test_identity_auth.py::test_13_agent_attempting_human_only_operations PASSED
+tests/integration/test_identity_auth.py::test_14_unauthorized_role_escalation PASSED
+tests/integration/test_identity_auth.py::test_15_missing_authentication_fails_closed PASSED
+tests/integration/test_identity_auth.py::test_16_database_tenant_context_leak_prevention PASSED
+tests/integration/test_identity_auth.py::test_17_authentication_rate_limiting_and_lockout PASSED
+tests/integration/test_identity_auth.py::test_18_anonymous_registration_is_denied PASSED
+tests/integration/test_identity_auth.py::test_19_invitation_lifecycle_and_single_use PASSED
+tests/integration/test_identity_auth.py::test_20_multi_tenant_memberships_independent_roles PASSED
+tests/integration/test_identity_auth.py::test_21_cross_tenant_role_inheritance_prohibited PASSED
+tests/integration/test_identity_auth.py::test_22_same_email_distinct_tenants_independent_lifecycles PASSED
+tests/integration/test_identity_auth.py::test_23_stale_jwt_rejected_on_user_deactivation PASSED
+tests/integration/test_identity_auth.py::test_24_stale_jwt_rejected_on_membership_revocation PASSED
+tests/integration/test_identity_auth.py::test_25_stale_jwt_role_change_takes_immediate_effect PASSED
+tests/integration/test_identity_auth.py::test_26_cross_tenant_invitation_denial_for_tenant_admin PASSED
+tests/integration/test_identity_auth.py::test_27_cross_tenant_membership_assignment_and_update_denial PASSED
+tests/integration/test_identity_auth.py::test_28_org_admin_cross_tenant_management_and_foreign_org_denial PASSED
+tests/integration/test_identity_auth.py::test_29_dual_tenant_membership_deactivation_semantics PASSED
+tests/integration/test_identity_auth.py::test_30_permission_inspection_tenant_scoped PASSED
+30 passed in 9.38s
+
+--------------------------------------------------------------------------------
+
+[COMMAND 5: HMAC Signature, Expiration and Replay-Protection Tests]
+Exact Command: & .venv\Scripts\pytest.exe tests/unit/test_canonical_digest_parity.py tests/integration/test_function_privileges.py -k "constant_time or lifetime or regression_suite or replay or tampering or malformed" -v
+Exit Code: 0
+Execution Duration: 710 ms (0.71s pytest runtime, 2222 ms process time)
+Passed: 7 integration + 12 unit = 19 | Failed: 0 | Skipped: 0
+Standard Output:
+tests/integration/test_function_privileges.py::test_admin_functions_missing_or_malformed_tokens_rejected_at_db_boundary PASSED
+tests/integration/test_function_privileges.py::test_admin_assertion_parameter_tampering_rejected_by_digest PASSED
+tests/integration/test_function_privileges.py::test_admin_assertion_replay_rejected_at_database_boundary PASSED
+tests/integration/test_function_privileges.py::test_admin_assertion_concurrent_replay_race_condition PASSED
+tests/integration/test_function_privileges.py::test_admin_auth_constant_time_signature_and_format_verification PASSED
+tests/integration/test_function_privileges.py::test_admin_auth_maximum_lifetime_and_expiration_enforcement PASSED
+tests/integration/test_function_privileges.py::test_admin_auth_verifier_regression_suite PASSED
+7 passed, 44 deselected in 0.71s
+
+--------------------------------------------------------------------------------
+
+[COMMAND 6: Eight Administrative Stored Procedures Execution]
+Exact Command: & .venv\Scripts\pytest.exe tests/integration/test_canonical_digest_database_parity.py -k "test_parity_actual" -v
+Exit Code: 0
+Execution Duration: 670 ms (0.67s pytest runtime, 2060 ms process time)
+Passed: 8 | Failed: 0 | Skipped: 0
+Standard Output:
+tests/integration/test_canonical_digest_database_parity.py::test_parity_actual_admin_create_invitation PASSED
+tests/integration/test_canonical_digest_database_parity.py::test_parity_actual_admin_create_agent PASSED
+tests/integration/test_canonical_digest_database_parity.py::test_parity_actual_admin_create_agent_api_key PASSED
+tests/integration/test_canonical_digest_database_parity.py::test_parity_actual_admin_assign_membership PASSED
+tests/integration/test_canonical_digest_database_parity.py::test_parity_actual_admin_update_membership_status PASSED
+tests/integration/test_canonical_digest_database_parity.py::test_parity_actual_admin_revoke_invitation PASSED
+tests/integration/test_canonical_digest_database_parity.py::test_parity_actual_admin_revoke_api_key PASSED
+tests/integration/test_canonical_digest_database_parity.py::test_parity_actual_admin_deactivate_user_account PASSED
+8 passed, 9 deselected in 0.67s
+
+--------------------------------------------------------------------------------
+
+[COMMAND 7: Canonical Digest Parity Tests]
+Exact Command: & .venv\Scripts\pytest.exe tests/unit/test_canonical_digest_parity.py tests/integration/test_canonical_digest_database_parity.py -v
+Exit Code: 0
+Execution Duration: 1170 ms (1.17s pytest runtime, 2554 ms process time)
+Passed: 29 | Failed: 0 | Skipped: 0
+Standard Output:
+tests/unit/test_canonical_digest_parity.py (12 tests: PASSED)
+tests/integration/test_canonical_digest_database_parity.py (17 tests: PASSED)
+29 passed in 1.17s
+
+--------------------------------------------------------------------------------
+
+[COMMAND 8: Secret Provisioning and Dynamic Rotation Lifecycle]
+Exact Command:
+$env:ENVIRONMENT="development"
+python scripts/provision_auth_secret.py generate
+python scripts/provision_auth_secret.py list-keys
+python scripts/provision_auth_secret.py provision --key-id "v_audit_1" --secret "proofrail_internal_auth_secret_dev_key_32b"
+python scripts/provision_auth_secret.py rotate --new-key-id "v_audit_2" --new-secret "new_rotation_secret_high_entropy_32bytes" --retire-old-key-id "v_audit_1"
+python scripts/provision_auth_secret.py list-keys
+python scripts/provision_auth_secret.py rotate --new-key-id "v1" --new-secret "proofrail_internal_auth_secret_dev_key_32b" --retire-all-other-keys
+python scripts/provision_auth_secret.py list-keys
+Exit Code: 0
+Execution Duration: 4476 ms (4.48s)
+Passed: 6/6 CLI operations | Failed: 0 | Skipped: 0
+Standard Output:
+e2b96eda5cdcf0f684767fdf0a1e76814f274c31887b13c72e2f9093a0cd7469
+No internal authorization keys found in database.
+SUCCESS: Provisioned authorization secret for key_id 'v_audit_1' (active=True).
+SUCCESS: Rotated authorization secret to key_id 'v_audit_2'. Retirement status: Retired key 'v_audit_1'.
+KEY ID                   | ACTIVE   | CREATED AT                     | RETIRED AT                    
+-----------------------------------------------------------------------------------------------------
+v_audit_2                | YES      | 2026-11-21T20:35:26.214399+00:00 | -                             
+v_audit_1                | NO       | 2026-11-21T20:35:25.500147+00:00 | 2026-11-21T20:35:26.216324+00:00
+SUCCESS: Rotated authorization secret to key_id 'v1'. Retirement status: All other keys retired.
+KEY ID                   | ACTIVE   | CREATED AT                     | RETIRED AT                    
+-----------------------------------------------------------------------------------------------------
+v1                       | YES      | 2026-11-21T20:35:27.506442+00:00 | -                             
+v_audit_2                | NO       | 2026-11-21T20:35:26.214399+00:00 | 2026-11-21T20:35:27.508734+00:00
+v_audit_1                | NO       | 2026-11-21T20:35:25.500147+00:00 | 2026-11-21T20:35:26.216324+00:00
+
+--------------------------------------------------------------------------------
+
+[COMMAND 9: Full Automated Test Suite]
+Exact Command: & .venv\Scripts\pytest.exe tests/ -v
+Exit Code: 0
+Execution Duration: 15480 ms (15.48s pytest runtime, 17108 ms process time)
+Collected: 169 | Passed: 169 (100%) | Failed: 0 | Skipped: 0
+Standard Output Summary:
+169 passed in 15.48s
+(Zero warnings, zero failures, zero regressions)
+
+--------------------------------------------------------------------------------
+
+[COMMAND 10: Ruff Formatting and Linting Checks]
+Exact Command: & .venv\Scripts\ruff.exe format --check src tests scripts; & .venv\Scripts\ruff.exe check src tests scripts
+Exit Code: 0
+Execution Duration: 50 ms (0.05s)
+Passed: 51/51 files clean | Failed: 0 | Skipped: 0
+Standard Output:
+51 files already formatted
+All checks passed!
+
+--------------------------------------------------------------------------------
+
+[COMMAND 11: Strict Mypy Static Type Checking]
+Exact Command: & .venv\Scripts\mypy.exe src tests scripts
+Exit Code: 0
+Execution Duration: 645 ms (0.65s)
+Passed: 51/51 files clean | Failed: 0 | Skipped: 0
+Standard Output:
+Success: no issues found in 51 source files
+================================================================================

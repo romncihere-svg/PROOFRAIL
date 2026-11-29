@@ -1,0 +1,99 @@
+<USER_REQUEST>
+# PROOFRAIL M3-01 — Controlled Egress Proxy & Physical Dispatch Boundary
+
+## Objective
+
+Implement the physical outbound execution boundary defined by DEC-17 in `FINAL_IMPLEMENTATION_READINESS.md`.
+
+M2's database-level dispatch eligibility check is not a physical execution boundary. Workers must not be able to bypass PROOFRAIL and directly mutate external targets.
+
+Build the controlled egress proxy using the existing `ActionDispatchGate`, `EgressJournal`, fencing, authorization, and protected payload architecture.
+
+Do not redesign or replace existing M2 security controls.
+
+## 1. Architecture
+
+Create a dedicated `proofrail-egress-proxy` service.
+
+Responsibilities:
+- Authenticate dispatch requests from trusted workers.
+- Retrieve and validate authoritative dispatch authorization.
+- Enforce tenant, action, worker-instance, lease, and fencing-token ownership.
+- Retrieve protected payloads through the dedicated dispatcher trust boundary.
+- Validate the target endpoint against registered provider capabilities and allowlists.
+- Enforce the durable dispatch gate before any outbound mutation.
+- Record every transmission in `execution.egress_journal`.
+- Return sanitized transmission outcomes.
+
+Workers must never receive unrestricted outbound mutation capability.
+
+## 2. Five-step transmission protocol
+
+Implement the following ordered protocol:
+
+1. `TX_AUTHORIZE_GATE`
+   - Acquire the durable per-action gate transactionally.
+   - Verify the active fencing token and authorization.
+   - Persist `TRANSMISSION_AUTHORIZED` before network transmission.
+
+2. `CONNECTING`
+   - Establish TCP/TLS connection without transmitting the HTTP mutation payload.
+   - Revalidate gate ownership and fencing.
+
+3. `TX_START_TRANSMISSION`
+   - Transactionally verify the gate remains authorized.
+   - Persist the transmission-start state before writing the request.
+
+4. Socket write
+   - The proxy alone writes the outbound HTTP request.
+   - Bind the transmission to the exact action, operation ID, payload digest, endpoint, journal ID, a
+<truncated 3404 bytes>
+. Payload digest mismatch rejected.
+15. All three provider capability classes use the same physical boundary.
+
+Tests must verify actual database state and network enforcement, not merely mock successful proxy responses.
+
+## 8. Validation
+
+Run:
+- Full existing test suite.
+- New proxy unit and integration tests.
+- PostgreSQL RLS and role-permission tests.
+- Real network isolation tests.
+- Ruff lint and format.
+- Strict Mypy.
+- Alembic upgrade and downgrade safety checks.
+- Docker Compose validation.
+- Infrastructure policy validation.
+
+Clearly distinguish mocked tests from real network-boundary tests.
+
+## 9. Deliverables
+
+Provide:
+1. Updated source ZIP.
+2. Updated final ZIP.
+3. Execution log.
+4. Validation report.
+5. Architecture diagram of the worker → proxy → external target boundary.
+6. Explicit list of any infrastructure enforcement that cannot be demonstrated locally.
+
+Source and final ZIPs must be byte-identical. Exclude `.venv`, caches, secrets, and generated artifacts.
+
+Do not claim production readiness based only on unit tests.
+
+Stop after M3-01. Do not begin compensation sagas, benchmarks, MCP, dashboard, or unrelated work.
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-11-26T01:16:21+05:30.
+
+The user's current state is as follows:
+Active Document: c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\ARCHITECTURE_REVIEW.md (LANGUAGE_UNSPECIFIED)
+Cursor is on line: 29
+Other open documents:
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\tests\integration\test_migrations_offline.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\migrations\versions\0020_p1_protected_payload_storage.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\tests\integration\test_payload_sanitization.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\src\proofrail\core\sanitizer.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\axial\OneDrive\Desktop\Project\PROOFRAIL\docs\M2_EXECUTION_LOG.txt (LANGUAGE_UNSPECIFIED)
+</ADDITIONAL_METADATA>

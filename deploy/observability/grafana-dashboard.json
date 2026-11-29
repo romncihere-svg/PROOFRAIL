@@ -1,0 +1,27 @@
+{
+  "title": "PROOFRAIL Control Plane Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Action Proposals by Policy Effect",
+      "targets": [{ "expr": "sum by (effect, status) (rate(proofrail_action_proposals_total[1m]))" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "HITL Approval Decisions",
+      "targets": [{ "expr": "sum by (decision) (rate(proofrail_approval_decisions_total[5m]))" }]
+    },
+    {
+      "type": "stat",
+      "title": "Active Quarantine Events (5m)",
+      "targets": [{ "expr": "sum(increase(proofrail_quarantine_events_total[5m]))" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Ingress Latency p50 / p95 / p99",
+      "targets": [{ "expr": "histogram_quantile(0.99, sum by (le) (rate(proofrail_ingress_latency_seconds_bucket[1m])))" }]
+    }
+  ]
+}

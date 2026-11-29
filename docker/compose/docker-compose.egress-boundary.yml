@@ -1,0 +1,79 @@
+version: '3.8'
+
+# PROOFRAIL Physical Egress Boundary Architecture (DEC-17)
+# Machine-verifiable network isolation policy:
+# - Workers belong strictly to internal_isolated network (internal: true, no internet gateway).
+# - Egress Proxy bridges internal_isolated and external_egress networks.
+# - Workers cannot establish direct outbound internet connections (0.0.0.0/0:443 DENY).
+
+networks:
+  internal_isolated:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+  external_egress:
+    driver: bridge
+    internal: false
+    ipam:
+      config:
+        - subnet: 172.29.0.0/16
+
+services:
+  proofrail-postgres:
+    image: postgres:16-alpine
+    container_name: proofrail-postgres
+    networks:
+      - internal_isolated
+    environment:
+      POSTGRES_DB: proofrail
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev_password
+    ports:
+      - "5432:5432"
+
+  proofrail-redis:
+    image: redis:7-alpine
+    container_name: proofrail-redis
+    networks:
+      - internal_isolated
+    ports:
+      - "6379:6379"
+
+  proofrail-worker:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: proofrail-worker
+    # Worker is strictly isolated: NO access to external_egress network
+    networks:
+      - internal_isolated
+    environment:
+      ENVIRONMENT: production
+      DATABASE_HOST: proofrail-postgres
+      REDIS_HOST: proofrail-redis
+      EGRESS_PROXY_URL: http://proofrail-egress-proxy:8443
+    depends_on:
+      - proofrail-postgres
+      - proofrail-redis
+      - proofrail-egress-proxy
+
+  proofrail-egress-proxy:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: proofrail-egress-proxy
+    # Proxy alone bridges internal and external networks
+    networks:
+      - internal_isolated
+      - external_egress
+    environment:
+      ENVIRONMENT: production
+      DATABASE_HOST: proofrail-postgres
+      PROXY_ID: proofrail-egress-proxy-01
+    ports:
+      - "8443:8443"
+    depends_on:
+      - proofrail-postgres

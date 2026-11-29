@@ -1,0 +1,283 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: proofrail
+  labels:
+    app.kubernetes.io/part-of: proofrail
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: proofrail-api
+  namespace: proofrail
+  labels:
+    app: proofrail-api
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: proofrail-api
+  template:
+    metadata:
+      labels:
+        app: proofrail-api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: api
+          # Must be stamped by .github/workflows/release.yml with an authentic OCI sha256 digest before deploy
+          image: ghcr.io/proofrail/proofrail-api@sha256:UNPUBLISHED_STAMP_VIA_RELEASE_WORKFLOW
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: proofrail-secrets
+          env:
+            - name: ENVIRONMENT
+              value: production
+            - name: DATABASE_HOST
+              value: proofrail-postgres.proofrail.svc.cluster.local
+            - name: DATABASE_PORT
+              value: "5432"
+            - name: DATABASE_NAME
+              value: proofrail
+            - name: REDIS_URL
+              value: redis://proofrail-redis.proofrail.svc.cluster.local:6379/0
+            - name: TEMPORAL_ENABLED
+              value: "true"
+            - name: TEMPORAL_HOST
+              value: proofrail-temporal.proofrail.svc.cluster.local:7233
+            - name: TEMPORAL_NAMESPACE
+              value: default
+            - name: TEMPORAL_TASK_QUEUE
+              value: proofrail-action-execution
+            - name: CREDENTIAL_AUTHORITY_BACKEND
+              value: vault_http
+            - name: EVIDENCE_SIGNER_BACKEND
+              value: external_http_kms
+            - name: EGRESS_PROXY_URL
+              value: https://proofrail-egress-proxy.proofrail.svc.cluster.local:8443/egress/v1
+            - name: OTEL_ENABLED
+              value: "true"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: https://otel-collector.proofrail.svc.cluster.local:4317
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: proofrail-egress-proxy
+  namespace: proofrail
+  labels:
+    app: proofrail-egress-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: proofrail-egress-proxy
+  template:
+    metadata:
+      labels:
+        app: proofrail-egress-proxy
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: egress-proxy
+          image: ghcr.io/proofrail/proofrail-api@sha256:UNPUBLISHED_STAMP_VIA_RELEASE_WORKFLOW
+          ports:
+            - name: https
+              containerPort: 8443
+          command:
+            [
+              "uvicorn",
+              "proofrail.egress.proxy:app",
+              "--host",
+              "::",
+              "--port",
+              "8443",
+              "--ssl-keyfile",
+              "/etc/proofrail/tls/tls.key",
+              "--ssl-certfile",
+              "/etc/proofrail/tls/tls.crt",
+            ]
+          envFrom:
+            - secretRef:
+                name: proofrail-secrets
+          env:
+            - name: ENVIRONMENT
+              value: production
+            - name: DATABASE_HOST
+              value: proofrail-postgres.proofrail.svc.cluster.local
+            - name: DATABASE_PORT
+              value: "5432"
+            - name: DATABASE_NAME
+              value: proofrail
+            - name: REDIS_URL
+              value: redis://proofrail-redis.proofrail.svc.cluster.local:6379/0
+            - name: CREDENTIAL_AUTHORITY_BACKEND
+              value: vault_http
+          volumeMounts:
+            - name: proxy-tls-certs
+              mountPath: /etc/proofrail/tls
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /egress/v1/health
+              port: 8443
+              scheme: HTTPS
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: 8443
+              scheme: HTTPS
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: proxy-tls-certs
+          secret:
+            secretName: proofrail-egress-proxy-tls
+            defaultMode: 0400
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: proofrail-worker
+  namespace: proofrail
+  labels:
+    app: proofrail-worker
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: proofrail-worker
+  template:
+    metadata:
+      labels:
+        app: proofrail-worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: worker
+          image: ghcr.io/proofrail/proofrail-api@sha256:UNPUBLISHED_STAMP_VIA_RELEASE_WORKFLOW
+          command: ["proofrail-worker"]
+          ports:
+            - name: health
+              containerPort: 8081
+          envFrom:
+            - secretRef:
+                name: proofrail-secrets
+          env:
+            - name: ENVIRONMENT
+              value: production
+            - name: DATABASE_HOST
+              value: proofrail-postgres.proofrail.svc.cluster.local
+            - name: DATABASE_PORT
+              value: "5432"
+            - name: DATABASE_NAME
+              value: proofrail
+            - name: REDIS_URL
+              value: redis://proofrail-redis.proofrail.svc.cluster.local:6379/0
+            - name: TEMPORAL_ENABLED
+              value: "true"
+            - name: TEMPORAL_HOST
+              value: proofrail-temporal.proofrail.svc.cluster.local:7233
+            - name: TEMPORAL_NAMESPACE
+              value: default
+            - name: TEMPORAL_TASK_QUEUE
+              value: proofrail-action-execution
+            - name: WORKER_HEALTH_PORT
+              value: "8081"
+            - name: EGRESS_PROXY_URL
+              value: https://proofrail-egress-proxy.proofrail.svc.cluster.local:8443/egress/v1
+            - name: CREDENTIAL_AUTHORITY_BACKEND
+              value: vault_http
+            - name: EVIDENCE_SIGNER_BACKEND
+              value: external_http_kms
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: 8081
+            initialDelaySeconds: 15
+            periodSeconds: 10
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: proofrail-api-pdb
+  namespace: proofrail
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: proofrail-api
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: proofrail-api
+  namespace: proofrail
+spec:
+  ipFamilyPolicy: PreferDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  selector:
+    app: proofrail-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: proofrail-egress-proxy
+  namespace: proofrail
+spec:
+  ipFamilyPolicy: PreferDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  selector:
+    app: proofrail-egress-proxy
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443

@@ -1,0 +1,92 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: proofrail-proxy-boundary-policy
+  namespace: proofrail
+  labels:
+    app.kubernetes.io/name: proofrail-egress-proxy
+    app.kubernetes.io/part-of: proofrail
+    proofrail.io/security-boundary: controlled-egress-proxy
+spec:
+  podSelector:
+    matchLabels:
+      app: proofrail-egress-proxy
+  policyTypes:
+    - Ingress
+    - Egress
+
+  # Permitted Ingress: Workers connecting to proxy dispatch port 8443
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: proofrail-worker
+      ports:
+        - protocol: TCP
+          port: 8443
+
+  # Permitted Egress: Controlled outbound mutation paths
+  egress:
+    # 1. DNS resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+    # 2. Database access (proofrail_proxy and proofrail_dispatcher roles)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: proofrail-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+
+    # 3. Controlled external outbound HTTPS mutation to public targets ONLY.
+    # Excludes all non-global, private, loopback, link-local, metadata, CGNAT,
+    # benchmark, documentation, multicast, and reserved IPv4 + IPv6 CIDRs.
+    # Plaintext port 80 is prohibited.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8         # Unspecified / "this host" network
+              - 10.0.0.0/8        # RFC 1918 private
+              - 100.64.0.0/10     # Carrier-Grade NAT & Alibaba metadata (100.100.100.200)
+              - 127.0.0.0/8       # IPv4 loopback
+              - 169.254.0.0/16    # Link-local & AWS/GCP/Azure IMDS (169.254.169.254/32)
+              - 172.16.0.0/12     # RFC 1918 private
+              - 192.0.0.0/24      # IETF protocol assignments
+              - 192.0.2.0/24      # TEST-NET-1 documentation/reserved
+              - 192.88.99.0/24    # 6to4 Relay Anycast (RFC 7526 deprecated)
+              - 192.168.0.0/16    # RFC 1918 private
+              - 198.18.0.0/15     # Benchmarking reserved
+              - 198.51.100.0/24   # TEST-NET-2 documentation/reserved
+              - 203.0.113.0/24    # TEST-NET-3 documentation/reserved
+              - 224.0.0.0/4       # IPv4 multicast
+              - 240.0.0.0/4       # Reserved / limited broadcast (255.255.255.255/32)
+        - ipBlock:
+            cidr: "::/0"
+            except:
+              - "::/128"          # IPv6 unspecified
+              - "::1/128"         # IPv6 loopback
+              - "::ffff:0:0/96"   # IPv4-mapped IPv6 bypass range
+              - "64:ff9b::/96"    # NAT64 well-known prefix
+              - "64:ff9b:1::/48"  # NAT64 local-use prefix
+              - "100::/64"        # Discard-only prefix
+              - "2001::/32"       # Teredo tunneling
+              - "2001:2::/48"     # Benchmarking
+              - "2001:db8::/32"   # IPv6 documentation
+              - "2002::/16"       # 6to4 IPv6 tunneling prefix
+              - "fc00::/7"        # Unique Local Addresses (incl. AWS IPv6 IMDS fd00:ec2::254/128)
+              - "fe80::/10"       # IPv6 link-local
+              - "ff00::/8"        # IPv6 multicast
+      ports:
+        - protocol: TCP
+          port: 443

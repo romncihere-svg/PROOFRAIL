@@ -1,0 +1,292 @@
+name: PROOFRAIL AWS Cloud Benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_host:
+        description: "Provisioned HTTPS staging API endpoint targeting AWS resources"
+        required: true
+      aws_region:
+        description: "AWS region containing benchmark EC2 and Aurora resources"
+        required: true
+      ec2_instance_id:
+        description: "Explicit AWS EC2 instance ID (i-...) serving the target"
+        required: true
+      rds_cluster_id:
+        description: "Explicit AWS Aurora PostgreSQL DBClusterIdentifier"
+        required: true
+      load_balancer_arn:
+        description: "Optional ALB ARN fronting ec2_instance_id for target_host verification"
+        required: false
+        default: ""
+      users:
+        description: "Concurrent Locust users (e.g. 64 single-node, 192 cluster)"
+        required: false
+        default: "64"
+      run_time:
+        description: "Benchmark duration (e.g. 5m)"
+        required: false
+        default: "5m"
+
+permissions:
+  contents: read
+  id-token: write
+  actions: read
+
+jobs:
+  aws-c6i-aurora-benchmarks:
+    name: aws-c6i-aurora-benchmarks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -e ".[dev]" locust boto3
+
+      - name: Validate workflow-dispatch inputs (strict allowlist before AWS auth or execution)
+        env:
+          TARGET_HOST: ${{ inputs.target_host }}
+          AWS_REGION: ${{ inputs.aws_region }}
+          EC2_INSTANCE_ID: ${{ inputs.ec2_instance_id }}
+          RDS_CLUSTER_ID: ${{ inputs.rds_cluster_id }}
+          LOAD_BALANCER_ARN: ${{ inputs.load_balancer_arn }}
+          USERS: ${{ inputs.users }}
+          RUN_TIME: ${{ inputs.run_time }}
+        run: |
+          python scripts/aws_benchmark_provenance.py validate-inputs \
+            --target-host "$TARGET_HOST" \
+            --aws-region "$AWS_REGION" \
+            --ec2-instance-id "$EC2_INSTANCE_ID" \
+            --rds-cluster-id "$RDS_CLUSTER_ID" \
+            --load-balancer-arn "$LOAD_BALANCER_ARN" \
+            --users "$USERS" \
+            --run-time "$RUN_TIME"
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_BENCHMARK_OIDC_ROLE_ARN }}
+          aws-region: ${{ inputs.aws_region }}
+          mask-aws-account-id: true
+
+      - name: Authenticate AWS EC2, Aurora PostgreSQL & endpoint binding before benchmark
+        env:
+          TARGET_HOST: ${{ inputs.target_host }}
+          AWS_REGION: ${{ inputs.aws_region }}
+          EC2_INSTANCE_ID: ${{ inputs.ec2_instance_id }}
+          RDS_CLUSTER_ID: ${{ inputs.rds_cluster_id }}
+          LOAD_BALANCER_ARN: ${{ inputs.load_balancer_arn }}
+        run: |
+          mkdir -p benchmarks/results
+          python - <<'PY'
+          from datetime import UTC, datetime
+          from pathlib import Path
+
+          Path("benchmarks/results/exec_start.txt").write_text(
+              datetime.now(UTC).isoformat(), encoding="utf-8"
+          )
+          PY
+          python scripts/aws_benchmark_provenance.py verify-target \
+            --target-host "$TARGET_HOST" \
+            --ec2-instance-id "$EC2_INSTANCE_ID" \
+            --rds-cluster-id "$RDS_CLUSTER_ID" \
+            --aws-region "$AWS_REGION" \
+            --load-balancer-arn "$LOAD_BALANCER_ARN" \
+            --output benchmarks/results/aws_resource_verification_pre.json
+
+      - name: Run Locust H-1..H-3 benchmark suite against verified AWS target
+        env:
+          TARGET_HOST: ${{ inputs.target_host }}
+          USERS: ${{ inputs.users }}
+          RUN_TIME: ${{ inputs.run_time }}
+          PROOFRAIL_BENCH_API_KEY: ${{ secrets.PROOFRAIL_BENCH_API_KEY }}
+          PROOFRAIL_BENCH_TENANT_ID: ${{ secrets.PROOFRAIL_BENCH_TENANT_ID }}
+          PROOFRAIL_BENCH_ENV_ID: ${{ secrets.PROOFRAIL_BENCH_ENV_ID }}
+        run: |
+          locust -f benchmarks/locustfile.py \
+            --headless \
+            --host "$TARGET_HOST" \
+            --users "$USERS" \
+            --spawn-rate 16 \
+            --run-time "$RUN_TIME" \
+            --csv benchmarks/results/aws_c6i_run \
+            --only-summary
+
+      - name: Re-verify AWS EC2/RDS targets & emit metadata from AWS API responses (no defaults)
+        env:
+          TARGET_HOST: ${{ inputs.target_host }}
+          AWS_REGION: ${{ inputs.aws_region }}
+          EC2_INSTANCE_ID: ${{ inputs.ec2_instance_id }}
+          RDS_CLUSTER_ID: ${{ inputs.rds_cluster_id }}
+          LOAD_BALANCER_ARN: ${{ inputs.load_balancer_arn }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          python scripts/aws_benchmark_provenance.py verify-target \
+            --target-host "$TARGET_HOST" \
+            --ec2-instance-id "$EC2_INSTANCE_ID" \
+            --rds-cluster-id "$RDS_CLUSTER_ID" \
+            --aws-region "$AWS_REGION" \
+            --load-balancer-arn "$LOAD_BALANCER_ARN" \
+            --output benchmarks/results/aws_resource_verification.json
+          python - <<'PY'
+          import json, os, platform
+          from datetime import UTC, datetime
+          from pathlib import Path
+
+          pre = json.loads(Path("benchmarks/results/aws_resource_verification_pre.json").read_text(encoding="utf-8"))
+          post = json.loads(Path("benchmarks/results/aws_resource_verification.json").read_text(encoding="utf-8"))
+          if pre["ec2"]["instance_type"] != post["ec2"]["instance_type"] or pre["rds"]["cluster_identifier"] != post["rds"]["cluster_identifier"]:
+              raise SystemExit("ERROR: Target resource attributes changed during benchmark execution.")
+
+          start_ts = Path("benchmarks/results/exec_start.txt").read_text(encoding="utf-8").strip()
+          end_ts = datetime.now(UTC).isoformat()
+          post["execution_started_at"] = start_ts
+          post["execution_finished_at"] = end_ts
+          Path("benchmarks/results/aws_resource_verification.json").write_text(
+              json.dumps(post, indent=2), encoding="utf-8"
+          )
+          runner_os = f"{os.environ.get('RUNNER_OS', 'Linux')} ({platform.platform()})"
+          meta = {
+              "ec2_instance_id": post["ec2"]["instance_id"],
+              "instance_type": post["ec2"]["instance_type"],
+              "rds_cluster_id": post["rds"]["cluster_identifier"],
+              "database_configuration": post["rds"]["database_configuration"],
+              "aws_region": post["aws_region"],
+              "target_host": post["target_host"],
+              "target_binding_mode": post["target_binding"]["mode"],
+              "target_os": post["ec2"]["target_os"],
+              "target_os_status": post["ec2"]["target_os_status"],
+              "target_os_source": post["ec2"]["target_os_source"],
+              "target_os_inventory_timestamp": post["ec2"].get("target_os_inventory_timestamp"),
+              "ssm_ping_status": post["ec2"].get("ssm_ping_status"),
+              "ssm_last_ping_at": post["ec2"].get("ssm_last_ping_at"),
+              "ami_id": post["ec2"]["ami_id"],
+              "runner_os": runner_os,
+              "run_id": f"gha-{os.environ['GH_RUN_ID']}",
+              "execution_started_at": start_ts,
+              "execution_finished_at": end_ts,
+              "timestamp": end_ts,
+          }
+          Path("benchmarks/results/aws_c6i_metadata.json").write_text(
+              json.dumps(meta, indent=2), encoding="utf-8"
+          )
+          PY
+
+      - name: Upload raw benchmark CSV, AWS API resource verification & target metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: aws-c6i-benchmark-results
+          path: |
+            benchmarks/results/aws_c6i_run_stats.csv
+            benchmarks/results/aws_c6i_metadata.json
+            benchmarks/results/aws_resource_verification.json
+
+  publish-detached-provenance:
+    name: publish-detached-provenance
+    needs: aws-c6i-aurora-benchmarks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -e ".[dev]" boto3
+
+      - name: Fetch uploaded artifact ID & authoritative ZIP digest, verify ZIP & sign detached provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_EVENT_NAME: ${{ github.event_name }}
+          GH_RUN_ID: ${{ github.run_id }}
+          ENVIRONMENT: production
+          EVIDENCE_SIGNER_BACKEND: external_http_kms
+          EVIDENCE_SIGNER_URL: ${{ secrets.EVIDENCE_SIGNER_URL }}
+          EVIDENCE_SIGNER_TOKEN: ${{ secrets.EVIDENCE_SIGNER_TOKEN }}
+          EVIDENCE_TRUSTED_PUBLIC_KEYS: ${{ secrets.EVIDENCE_TRUSTED_PUBLIC_KEYS }}
+          EVIDENCE_SIGNER_KEY_VERSION: ${{ secrets.EVIDENCE_SIGNER_KEY_VERSION }}
+        run: |
+          mkdir -p downloaded_raw detached_provenance
+          python - <<'PY'
+          import hashlib, json, os, time, zipfile
+          from pathlib import Path
+          import httpx
+
+          repo = os.environ["GH_REPOSITORY"]
+          run_id = os.environ["GH_RUN_ID"]
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+          }
+          art = None
+          with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+              for _ in range(10):
+                  r = client.get(f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/artifacts", headers=headers)
+                  r.raise_for_status()
+                  matches = [a for a in (r.json().get("artifacts") or []) if a.get("name") == "aws-c6i-benchmark-results"]
+                  if matches and matches[0].get("digest"):
+                      art = matches[0]
+                      break
+                  time.sleep(2)
+              if art is None:
+                  raise SystemExit("ERROR: Uploaded raw artifact aws-c6i-benchmark-results not found via GitHub API.")
+
+              dl_resp = client.get(art["archive_download_url"], headers=headers)
+              dl_resp.raise_for_status()
+              zip_bytes = dl_resp.content
+
+          expected_zip_sha = str(art["digest"]).removeprefix("sha256:").lower()
+          actual_zip_sha = hashlib.sha256(zip_bytes).hexdigest()
+          if actual_zip_sha != expected_zip_sha:
+              raise SystemExit(f"ERROR: Downloaded raw ZIP SHA-256 {actual_zip_sha} != {expected_zip_sha}")
+
+          zip_path = Path("downloaded_raw/aws-c6i-benchmark-results.zip")
+          zip_path.write_bytes(zip_bytes)
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              zf.extractall("downloaded_raw/extracted")
+
+          Path("downloaded_raw/artifact_meta.json").write_text(
+              json.dumps(
+                  {
+                      "artifact_id": str(art["id"]),
+                      "artifact_url": f"https://github.com/{repo}/actions/runs/{run_id}/artifacts/{art['id']}",
+                      "artifact_zip_sha256": actual_zip_sha,
+                  }
+              ),
+              encoding="utf-8",
+          )
+          PY
+          ART_ID="$(python -c 'import json; print(json.load(open("downloaded_raw/artifact_meta.json"))["artifact_id"])')"
+          ART_URL="$(python -c 'import json; print(json.load(open("downloaded_raw/artifact_meta.json"))["artifact_url"])')"
+          ZIP_SHA="$(python -c 'import json; print(json.load(open("downloaded_raw/artifact_meta.json"))["artifact_zip_sha256"])')"
+          CSV_FOUND="$(find downloaded_raw/extracted -name 'aws_c6i_run_stats.csv' | head -n 1)"
+          META_FOUND="$(find downloaded_raw/extracted -name 'aws_c6i_metadata.json' | head -n 1)"
+          AWS_EV_FOUND="$(find downloaded_raw/extracted -name 'aws_resource_verification.json' | head -n 1)"
+          python scripts/aws_benchmark_provenance.py build-detached-provenance \
+            --repository "$GH_REPOSITORY" \
+            --workflow ".github/workflows/aws-benchmarks.yml" \
+            --event "$GH_EVENT_NAME" \
+            --job-name "aws-c6i-aurora-benchmarks" \
+            --ci-run-id "$GH_RUN_ID" \
+            --artifact-id "$ART_ID" \
+            --artifact-name "aws-c6i-benchmark-results" \
+            --artifact-url "$ART_URL" \
+            --artifact-zip-sha256 "$ZIP_SHA" \
+            --artifact-zip-path downloaded_raw/aws-c6i-benchmark-results.zip \
+            --csv-path "$CSV_FOUND" \
+            --metadata-path "$META_FOUND" \
+            --aws-evidence-path "$AWS_EV_FOUND" \
+            --output-manifest detached_provenance/aws_c6i_detached_provenance.json \
+            --output-signature detached_provenance/aws_c6i_detached_provenance.sig
+
+      - name: Publish separate detached signed provenance artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aws-c6i-benchmark-provenance
+          path: |
+            detached_provenance/aws_c6i_detached_provenance.json
+            detached_provenance/aws_c6i_detached_provenance.sig

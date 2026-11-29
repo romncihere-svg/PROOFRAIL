@@ -1,0 +1,29 @@
+PROOFRAIL FINAL EXECUTION LOG
+Generated: 2026-11-27T22:42:27+05:30
+Host: Windows / Python 3.12.10 / Node v24.20.0 / PostgreSQL 16.6 / Redis 5.0.14.1
+
+[1] ALEMBIC MIGRATIONS (PRIOR DB BOOTSTRAP RUN BEFORE P0-36..P0-48 DOC/SCRIPT EDITS)
+- Applied 0001_initial_schema -> 0026_p1_hourly_anchor_scope against PostgreSQL 16.6
+
+[2] STATIC ANALYSIS & ARCHITECTURE CONTRACTS
+- ruff format --check & ruff check (src, tests, benchmarks, scripts incl. deployment_preflight.py, aws_benchmark_provenance.py): EXIT 0 (167 files, All checks passed!)
+- mypy --strict src/proofrail: EXIT 0 ("Success: no issues found in 97 source files")
+- lint-imports (97 files, 314 dependencies): EXIT 0 ("Contracts: 3 kept, 0 broken.")
+- pip-audit: EXIT 0 ("No known vulnerabilities found"; editable proofrail 0.1.0 skipped)
+
+[3] PYTEST SUITE (ALL CATEGORIES)
+- Command: pytest -v --tb=short
+- Result: 577 passed, 1 skipped (578 collected)
+- Skipped: tests/integration/test_worker_instance_identity.py::test_06_fork_children_receive_unique_identities (Windows lacks os.fork)
+- Covers P0-20..P0-25, P1-26..P1-28, P0-31/32 digest/K8s/worker readiness, P1-34 committer discovery outage + durable hourly restart/replica sealing, P0-36/P0-42 TLS Secret + ClusterIssuer proofrail-internal-ca preflight checks, P0-37/P0-40..P0-48 authenticated CI, exact actions/upload-artifact@v4 flat ZIP roundtrip & member validation, EC2 AMI / fresh Online SSM (PingStatus == Online, LastPingDateTime <= 900s) target_os vs runner_os + unknown fallback, c6i.* family enforcement, zero-${{}} run: workflow input allowlist & bash injection blocking, detached signed provenance regression tests, and P0-39 release verification job checks.
+
+[4] FRONTEND OPERATOR DASHBOARD
+- dashboard npm run typecheck (tsc --noEmit): EXIT 0
+- dashboard npm test (vitest run): 3 passed (3), EXIT 0
+- dashboard npm run build (vite build): EXIT 0
+
+[5] EXTERNAL INFRASTRUCTURE VERIFIER (P0-37, P0-40..P0-48)
+- Command: python scripts/verify_external_infra.py --output docs/external_infra_validation_result.json
+- Output: docs/external_infra_validation_result.json
+- Status: all_external_verified=false (summary.passed=[], summary.failed=[], all 9 targets under summary.blocked_missing_infra)
+- Strict check: python scripts/verify_external_infra.py --strict -> EXIT 1 (fail-closed verified)

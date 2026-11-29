@@ -1,0 +1,66 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: proofrail-worker-egress-boundary
+  namespace: proofrail
+  labels:
+    app.kubernetes.io/name: proofrail-worker
+    app.kubernetes.io/part-of: proofrail
+    proofrail.io/security-boundary: worker-isolated
+spec:
+  podSelector:
+    matchLabels:
+      app: proofrail-worker
+  policyTypes:
+    - Egress
+  egress:
+    # 1. Allow internal DNS resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+    # 2. Allow internal PostgreSQL access (proofrail_app role)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: proofrail-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+
+    # 3. Allow internal Redis access (lease coordination)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: proofrail-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+
+    # 4. Allow egress proxy access on port 8443 ONLY
+    - to:
+        - podSelector:
+            matchLabels:
+              app: proofrail-egress-proxy
+      ports:
+        - protocol: TCP
+          port: 8443
+
+    # 5. Allow Temporal gRPC frontend access on port 7233 ONLY
+    - to:
+        - podSelector:
+            matchLabels:
+              app: proofrail-temporal
+      ports:
+        - protocol: TCP
+          port: 7233
+
+    # CRITICAL: DENY 0.0.0.0/0:443 & ::/0 (Direct external internet mutation is DENIED).
+    # Workers have ZERO direct outbound internet access.

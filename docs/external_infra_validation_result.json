@@ -1,0 +1,67 @@
+{
+  "evaluated_at": "2026-11-27T17:12:26.699888+00:00",
+  "host_os": "Windows-10-10.0.19045-SP0",
+  "all_external_verified": false,
+  "summary": {
+    "passed": [],
+    "failed": [],
+    "blocked_missing_infra": [
+      "hashicorp_vault_credential_authority",
+      "external_evidence_signer",
+      "s3_object_lock_compliance",
+      "stream_c_kms_and_ephemeral_s3",
+      "tls_otlp_collector",
+      "linux_network_namespaces",
+      "docker_isolation",
+      "kubernetes_dual_stack_cilium",
+      "aws_c6i_aurora_benchmarks"
+    ]
+  },
+  "checks": [
+    {
+      "id": "hashicorp_vault_credential_authority",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "CREDENTIAL_AUTHORITY_BACKEND=vault_http / CREDENTIAL_AUTHORITY_URL not configured."
+    },
+    {
+      "id": "external_evidence_signer",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "EVIDENCE_SIGNER_URL / token / EVIDENCE_TRUSTED_PUBLIC_KEYS not configured."
+    },
+    {
+      "id": "s3_object_lock_compliance",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "S3_WORM_BUCKET not configured."
+    },
+    {
+      "id": "stream_c_kms_and_ephemeral_s3",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "STREAM_C_KMS_URL / token / S3_EPHEMERAL_BUCKET not configured."
+    },
+    {
+      "id": "tls_otlp_collector",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "HTTPS OTEL_EXPORTER_OTLP_ENDPOINT not configured."
+    },
+    {
+      "id": "linux_network_namespaces",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "Host lacks Linux iproute2/iptables/ip6tables runtime."
+    },
+    {
+      "id": "docker_isolation",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "Docker engine / CLI not installed."
+    },
+    {
+      "id": "kubernetes_dual_stack_cilium",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "Kubernetes / Kind not available on this host."
+    },
+    {
+      "id": "aws_c6i_aurora_benchmarks",
+      "status": "BLOCKED_MISSING_INFRA",
+      "detail": "AWS EC2 & Aurora benchmark artifacts and detached provenance not present."
+    }
+  ]
+}

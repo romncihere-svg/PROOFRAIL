@@ -1,0 +1,157 @@
+# Kubernetes Core Dependencies for PROOFRAIL (`proofrail` namespace).
+# For managed RDS / ElastiCache / Temporal Cloud deployments, replace the corresponding
+# Deployment with a Service of `type: ExternalName` (or ClusterIP + Endpoints) keeping the same
+# service names and ports, and enable TLS/mTLS secrets on `proofrail-secrets`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: proofrail-postgres
+  namespace: proofrail
+  labels:
+    app: proofrail-postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: proofrail-postgres
+  template:
+    metadata:
+      labels:
+        app: proofrail-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16.6-alpine
+          ports:
+            - containerPort: 5432
+              name: postgres
+          envFrom:
+            - secretRef:
+                name: proofrail-postgres-secrets
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: proofrail-postgres
+  namespace: proofrail
+spec:
+  ipFamilyPolicy: PreferDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  selector:
+    app: proofrail-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: proofrail-redis
+  namespace: proofrail
+  labels:
+    app: proofrail-redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: proofrail-redis
+  template:
+    metadata:
+      labels:
+        app: proofrail-redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7.4-alpine
+          args: ["--appendonly", "yes", "--bind", "::", "0.0.0.0"]
+          ports:
+            - containerPort: 6379
+              name: redis
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: proofrail-redis
+  namespace: proofrail
+spec:
+  ipFamilyPolicy: PreferDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  selector:
+    app: proofrail-redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: proofrail-temporal
+  namespace: proofrail
+  labels:
+    app: proofrail-temporal
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: proofrail-temporal
+  template:
+    metadata:
+      labels:
+        app: proofrail-temporal
+    spec:
+      containers:
+        - name: temporal
+          image: temporalio/auto-setup:1.25.2
+          ports:
+            - containerPort: 7233
+              name: grpc
+          env:
+            - name: DB
+              value: postgres12
+            - name: POSTGRES_SEEDS
+              value: proofrail-postgres.proofrail.svc.cluster.local
+            - name: DB_PORT
+              value: "5432"
+            - name: BIND_ON_IP
+              value: "::"
+          envFrom:
+            - secretRef:
+                name: proofrail-temporal-secrets
+          readinessProbe:
+            tcpSocket:
+              port: 7233
+            initialDelaySeconds: 10
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: proofrail-temporal
+  namespace: proofrail
+spec:
+  ipFamilyPolicy: PreferDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  selector:
+    app: proofrail-temporal
+  ports:
+    - name: grpc
+      port: 7233
+      targetPort: 7233

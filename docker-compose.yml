@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: proofrail-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: proofrail
+      POSTGRES_USER: proofrail_admin
+      POSTGRES_PASSWORD: proofrail_admin_dev_pw
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U proofrail_admin -d proofrail"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    command: >
+      postgres
+      -c max_connections=200
+      -c shared_buffers=256MB
+      -c synchronous_commit=on
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: proofrail-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    command: redis-server --appendonly yes --appendfsync everysec
+
+volumes:
+  postgres_data:
+  redis_data:

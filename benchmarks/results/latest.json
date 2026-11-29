@@ -1,0 +1,62 @@
+{
+  "generated_at": "2026-11-26T21:41:12.040141+00:00",
+  "host_profile": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "python_version": "3.12.10",
+    "cpu_count": 24,
+    "environment": "local-workstation"
+  },
+  "environment_note": "Measured locally on Windows workstation against local PostgreSQL 16.6 and Redis. AWS c6i.xlarge / Aurora Serverless v2 multi-node hardware targets are NOT provisioned here and must be executed on staging cluster using docs/BENCHMARK_REPORT.md protocol.",
+  "iterations": 500,
+  "hypotheses": {
+    "H1_jcs_blake3_crypto": {
+      "p50_ms": 0.0228,
+      "p95_ms": 0.0267,
+      "p99_ms": 0.0346,
+      "mean_ms": 0.0249,
+      "throughput_ops_sec": 40204.88
+    },
+    "H1_cel_10_rules_eval": {
+      "p50_ms": 2.9974,
+      "p95_ms": 3.2347,
+      "p99_ms": 4.3416,
+      "mean_ms": 3.0591,
+      "throughput_ops_sec": 326.89
+    },
+    "H2_redis_lua_lock_roundtrip": {
+      "p50_ms": 0.249,
+      "p95_ms": 0.3433,
+      "p99_ms": 0.488,
+      "mean_ms": 0.2986,
+      "throughput_ops_sec": 3349.27
+    },
+    "H2_local_durable_ingress_tx": {
+      "p50_ms": 16.623,
+      "p95_ms": 21.5164,
+      "p99_ms": 25.6216,
+      "mean_ms": 25.1425,
+      "throughput_ops_sec": 39.77,
+      "wall_throughput_req_sec": 39.77,
+      "samples": 40
+    },
+    "H3_merkle_500_leaves_sign_verify": {
+      "p50_ms": 1.2684,
+      "p95_ms": 1.4403,
+      "p99_ms": 1.8068,
+      "mean_ms": 1.3143,
+      "throughput_ops_sec": 760.86
+    },
+    "H4_blake3_1kb_per_core": {
+      "payload_bytes": 1024,
+      "payload_count": 20000,
+      "digest_only_sec": 0.0332,
+      "digest_only_ops_sec": 602197.42,
+      "merkle_tree_build_sec": 0.0442,
+      "merkle_trees_built": 40,
+      "end_to_end_1kb_digests_and_tree_sec": 0.0774,
+      "end_to_end_ops_sec": 258488.1,
+      "target_ops_sec_per_core": 50000,
+      "target_met_locally": true
+    }
+  }
+}
