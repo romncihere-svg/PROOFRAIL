@@ -238,7 +238,16 @@ jobs:
           kubectl apply -n proofrail -f deploy/k8s/network-policy-worker.yaml
           kubectl apply -n proofrail -f deploy/k8s/network-policy-proxy.yaml
           kubectl wait -n proofrail --for=condition=Ready pod/proofrail-worker-ci pod/proofrail-proxy-ci --timeout=120s
-          kubectl get nodes,pods,svc,netpol -A -o wide | tee artifacts/k8s/cluster-topology.txt
+          for _ in $(seq 1 30); do
+            if kubectl get endpoints -n proofrail proofrail-egress-proxy -o jsonpath='{.subsets[0].addresses[0].ip}' | grep -q '.'; then
+              break
+            fi
+            sleep 1
+          done
+          echo "=== Runner IPv6 routes & Kind worker IPv6 routes ==="
+          ip -6 route || true
+          docker exec proofrail-ci-worker ip -6 route || true
+          kubectl get nodes,pods,svc,endpointslices,netpol -A -o wide | tee artifacts/k8s/cluster-topology.txt
           PROXY_SVC_IPS="$(kubectl get svc -n proofrail proofrail-egress-proxy -o jsonpath='{.spec.clusterIPs[*]}')"
           WORKER_IPS="$(kubectl get pod -n proofrail proofrail-worker-ci -o jsonpath='{.status.podIPs[*].ip}')"
           echo "Proxy ClusterIPs=$PROXY_SVC_IPS Worker PodIPs=$WORKER_IPS" | tee artifacts/k8s/dualstack-ips.txt

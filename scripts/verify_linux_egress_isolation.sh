@@ -235,30 +235,44 @@ PY
     done
 
     echo "[4/8] Starting dual-stack proxy listeners (8443) and TLS target listeners (443)..."
-    ip netns exec "$NS_PROXY" python3 - <<'PY' </dev/null >"${TMP_TLS_DIR}/proxy_listener.log" 2>&1 &
-import socket, threading
+    cat <<'PY' > "${TMP_TLS_DIR}/proxy_listener.py"
+import socket
+import threading
+import traceback
 
 def serve_proxy(family, bind_addr):
-    s = socket.socket(family, socket.SOCK_STREAM)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind((bind_addr, 8443))
-    s.listen(16)
-    while True:
-        c, _ = s.accept()
-        c.recv(4096)
-        c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n{"proxy":"good"}')
-        c.close()
+    try:
+        s = socket.socket(family, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((bind_addr, 8443))
+        s.listen(16)
+        while True:
+            c, _ = s.accept()
+            try:
+                c.recv(4096)
+                c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n{"proxy":"good"}')
+            except Exception:
+                pass
+            finally:
+                c.close()
+    except Exception:
+        traceback.print_exc()
 
 t4 = threading.Thread(target=serve_proxy, args=(socket.AF_INET, "10.200.1.1"), daemon=True)
 t6 = threading.Thread(target=serve_proxy, args=(socket.AF_INET6, "fd00:200:1::1"), daemon=True)
 t4.start()
 t6.start()
-t4.join()
+threading.Event().wait()
 PY
+    ip netns exec "$NS_PROXY" python3 "${TMP_TLS_DIR}/proxy_listener.py" </dev/null >"${TMP_TLS_DIR}/proxy_listener.log" 2>&1 &
     _NETNS_PROXY_PID=$!
 
-    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY' </dev/null >"${TMP_TLS_DIR}/target_listener.log" 2>&1 &
-import socket, ssl, sys, threading
+    cat <<'PY' > "${TMP_TLS_DIR}/target_listener.py"
+import socket
+import ssl
+import sys
+import threading
+import traceback
 
 tls_dir = sys.argv[1]
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -277,24 +291,28 @@ def handle(conn):
         conn.close()
 
 def serve_tls(family, bind_addr):
-    srv = socket.socket(family, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind((bind_addr, 443))
-    srv.listen(32)
-    while True:
-        c, _ = srv.accept()
-        try:
-            tls_c = ctx.wrap_socket(c, server_side=True)
-            threading.Thread(target=handle, args=(tls_c,), daemon=True).start()
-        except Exception:
-            c.close()
+    try:
+        srv = socket.socket(family, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind((bind_addr, 443))
+        srv.listen(32)
+        while True:
+            c, _ = srv.accept()
+            try:
+                tls_c = ctx.wrap_socket(c, server_side=True)
+                threading.Thread(target=handle, args=(tls_c,), daemon=True).start()
+            except Exception:
+                c.close()
+    except Exception:
+        traceback.print_exc()
 
 t4 = threading.Thread(target=serve_tls, args=(socket.AF_INET, "198.51.100.2"), daemon=True)
 t6 = threading.Thread(target=serve_tls, args=(socket.AF_INET6, "2001:db8:100::2"), daemon=True)
 t4.start()
 t6.start()
-t4.join()
+threading.Event().wait()
 PY
+    ip netns exec "$NS_TARGET" python3 "${TMP_TLS_DIR}/target_listener.py" "$TMP_TLS_DIR" </dev/null >"${TMP_TLS_DIR}/target_listener.log" 2>&1 &
     _NETNS_TARGET_PID=$!
 
     # Wait until both NS_TARGET TLS listeners (IPv4 & IPv6 port 443) are bound and accepting connections
@@ -809,11 +827,40 @@ for label, fam, ip, port in (
 print(f"PASS (Positive Control 1): Unrestricted control pod reached target pod ({t4},{t6}) & dual-stack service ({s4},{s6}:443/80).")
 PY
 
-    kubectl exec -i -n "$NAMESPACE" "$WORKER_POD" -- python3 - "$PROXY_IPV4" "$PROXY_IPV6" <<'PY'
+    if ! kubectl exec -i -n "$NAMESPACE" "$WORKER_POD" -- python3 - "$PROXY_IPV4" "$PROXY_IPV6" <<'PY'
 import socket, sys
+
 p4, p6 = sys.argv[1], sys.argv[2]
-s_dns = socket.create_connection(("proofrail-egress-proxy", 8443), timeout=3)
-s_dns.close()
+addrs = socket.getaddrinfo("proofrail-egress-proxy", 8443, 0, socket.SOCK_STREAM)
+print("Resolved proofrail-egress-proxy:8443 ->", [a[4] for a in addrs])
+try:
+    s_dns = socket.create_connection(("proofrail-egress-proxy", 8443), timeout=3)
+    s_dns.close()
+    print("PASS: DNS Service connection proofrail-egress-proxy:8443 succeeded.")
+except OSError as exc:
+    print(f"DIAG: create_connection(('proofrail-egress-proxy', 8443)) raised {type(exc).__name__} errno={exc.errno}: {exc}")
+    for fam, sa in ((a[0], a[4]) for a in addrs):
+        s_t = socket.socket(fam, socket.SOCK_STREAM)
+        s_t.settimeout(2)
+        try:
+            s_t.connect(sa)
+            print(f"DIAG: direct Service addr {sa} SUCCEEDED")
+        except OSError as e2:
+            print(f"DIAG: direct Service addr {sa} FAILED {type(e2).__name__} errno={e2.errno}: {e2}")
+        finally:
+            s_t.close()
+    for label, fam, host in (("Proxy Pod IPv4", socket.AF_INET, p4), ("Proxy Pod IPv6", socket.AF_INET6, p6)):
+        s_p = socket.socket(fam, socket.SOCK_STREAM)
+        s_p.settimeout(2)
+        try:
+            s_p.connect((host, 8443))
+            print(f"DIAG: {label} ({host}:8443) SUCCEEDED")
+        except OSError as e3:
+            print(f"DIAG: {label} ({host}:8443) FAILED {type(e3).__name__} errno={e3.errno}: {e3}")
+        finally:
+            s_p.close()
+    sys.exit(1)
+
 for fam, host in ((socket.AF_INET, p4), (socket.AF_INET6, p6)):
     s = socket.socket(fam, socket.SOCK_STREAM)
     s.settimeout(3)
@@ -821,6 +868,16 @@ for fam, host in ((socket.AF_INET, p4), (socket.AF_INET6, p6)):
     s.close()
 print(f"PASS (Positive Control 2): Worker -> Proxy TCP/8443 reachable (DNS, {p4}, {p6}).")
 PY
+    then
+        echo "=== DIAGNOSTICS ON POSITIVE CONTROL 2 FAILURE ===" >&2
+        kubectl get endpointslices -n "$NAMESPACE" -o wide >&2 || true
+        if [[ "$CNI_KIND" == "cilium" ]]; then
+            local W_AGENT_NS W_AGENT_POD
+            read -r W_AGENT_NS W_AGENT_POD < <(python3 -c 'import json, sys; m=json.loads(sys.argv[1])["agent_pods_by_node"][sys.argv[2]]; print(m[0], m[1])' "$CNI_ID_JSON" "$WORKER_NODE")
+            kubectl exec -n "$W_AGENT_NS" "$W_AGENT_POD" -- sh -c 'cilium-dbg status --brief; cilium-dbg service list; cilium-dbg policy get; cilium-dbg endpoint list' >&2 || true
+        fi
+        exit 1
+    fi
 
     kubectl exec -i -n "$NAMESPACE" "$PROXY_POD" -- python3 - "$EXTERNAL_V4" "$EXTERNAL_V6" <<'PY'
 import socket, sys
@@ -828,8 +885,13 @@ e4, e6 = sys.argv[1], sys.argv[2]
 for label, fam, ip in (("External IPv4:443", socket.AF_INET, e4), ("External IPv6:443", socket.AF_INET6, e6)):
     s = socket.socket(fam, socket.SOCK_STREAM)
     s.settimeout(4)
-    s.connect((ip, 443))
-    s.close()
+    try:
+        s.connect((ip, 443))
+    except OSError as exc:
+        print(f"ERROR (Positive Control 3): Proxy -> {label} ({ip}:443) failed with {type(exc).__name__} errno={exc.errno}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        s.close()
 print(f"PASS (Positive Control 3): Authorized proxy reached external HTTPS IPv4 ({e4}:443) and IPv6 ([{e6}]:443).")
 PY
 
