@@ -1,5 +1,6 @@
 """Script to cleanly initialize and reset PROOFRAIL PostgreSQL databases and Redis."""
 
+import os
 import re
 from pathlib import Path
 
@@ -19,7 +20,19 @@ def reset_redis() -> None:
 
 def clean_database_init() -> None:
     print("[2/4] Initializing clean PostgreSQL databases...")
-    admin_conn_str = "postgresql://postgres:postgres@localhost:5432/postgres"
+    admin_user = os.environ.get("POSTGRES_ADMIN_USER", "postgres")
+    admin_password = os.environ.get("POSTGRES_ADMIN_PASSWORD")
+    if not admin_password:
+        raise RuntimeError(
+            "POSTGRES_ADMIN_PASSWORD is required; refusing passwordless PostgreSQL admin access."
+        )
+    admin_conn_str = psycopg.conninfo.make_conninfo(
+        host=os.environ.get("DATABASE_HOST", "localhost"),
+        port=os.environ.get("DATABASE_PORT", "5432"),
+        dbname="postgres",
+        user=admin_user,
+        password=admin_password,
+    )
 
     with open(INIT_SQL_PATH, encoding="utf-8") as f:
         init_sql = f.read()
@@ -42,7 +55,13 @@ def clean_database_init() -> None:
 
     # Execute init-db.sql for both databases
     for dbname in ("proofrail", "proofrail_test"):
-        db_conn_str = f"postgresql://postgres:postgres@localhost:5432/{dbname}"
+        db_conn_str = psycopg.conninfo.make_conninfo(
+            host=os.environ.get("DATABASE_HOST", "localhost"),
+            port=os.environ.get("DATABASE_PORT", "5432"),
+            dbname=dbname,
+            user=admin_user,
+            password=admin_password,
+        )
         with psycopg.connect(db_conn_str, autocommit=True) as conn:
             with conn.cursor() as cur:
                 # Replace standalone database name only (never alter role names or passwords)

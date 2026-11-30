@@ -31,7 +31,6 @@ services:
       POSTGRES_DB: proofrail
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres_dev_password
-      POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
       - ../../docker/postgres/init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql:ro
     healthcheck:
