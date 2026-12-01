@@ -222,3 +222,104 @@ jobs:
           path: |
             artifacts/k8s/
             deploy/k8s/
+
+  package-release-bundles:
+    name: Build verified source and final bundles
+    needs:
+      - backend
+      - dashboard
+      - linux-netns-and-docker-isolation
+      - k8s-dual-stack-cilium-isolation
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build clean source and final ZIPs
+        run: python scripts/package_source.py
+
+      - name: Verify package identity, contents, and produce checksums
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import zipfile
+          from pathlib import Path
+
+          source = Path("proofrail_m3_source.zip")
+          final = Path("proofrail-m3-final.zip")
+          source_bytes = source.read_bytes()
+          final_bytes = final.read_bytes()
+          if source_bytes != final_bytes:
+              raise SystemExit("Source and final ZIPs are not byte-identical.")
+
+          forbidden_parts = {
+              ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+              ".ruff_cache", ".git", "node_modules", "dist"
+          }
+          forbidden_names = {".env", ".env.local", ".env.production"}
+          with zipfile.ZipFile(source) as archive:
+              bad = []
+              for name in archive.namelist():
+                  parts = set(Path(name).parts)
+                  if parts & forbidden_parts or Path(name).name in forbidden_names:
+                      bad.append(name)
+              if bad:
+                  raise SystemExit("Forbidden archive entries: " + ", ".join(bad[:20]))
+              if ".env.example" not in archive.namelist():
+                  raise SystemExit(".env.example missing from source bundle.")
+
+          digest = hashlib.sha256(source_bytes).hexdigest()
+          Path("proofrail-bundles.sha256").write_text(
+              f"{digest}  proofrail_m3_source.zip\\n{digest}  proofrail-m3-final.zip\\n",
+              encoding="utf-8",
+          )
+          report = {
+              "repository": "${{ github.repository }}",
+              "commit": "${{ github.sha }}",
+              "workflow_run_id": "${{ github.run_id }}",
+              "source_final_identical": True,
+              "archive_entries": len(zipfile.ZipFile(source).namelist()),
+              "size_bytes": len(source_bytes),
+              "sha256": digest,
+              "required_ci_jobs": [
+                  "backend", "dashboard",
+                  "linux-netns-and-docker-isolation",
+                  "k8s-dual-stack-cilium-isolation"
+              ],
+              "production_ready": False,
+              "production_readiness_note": (
+                  "CI success and clean packaging do not provision external Vault, "
+                  "independent signers, S3/KMS, OTLP, or a production Kubernetes cluster."
+              ),
+          }
+          Path("release-readiness.json").write_text(
+              json.dumps(report, indent=2) + "\\n", encoding="utf-8"
+          )
+          print(json.dumps(report, indent=2))
+          PY
+
+      - name: Upload source, final, checksums, and readiness report
+        uses: actions/upload-artifact@v4
+        with:
+          name: proofrail-verified-release-bundles
+          path: |
+            proofrail_m3_source.zip
+            proofrail-m3-final.zip
+            proofrail-bundles.sha256
+            release-readiness.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
