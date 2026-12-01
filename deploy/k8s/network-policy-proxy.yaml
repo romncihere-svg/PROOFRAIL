@@ -76,7 +76,7 @@ spec:
             except:
               - "::/128"          # IPv6 unspecified
               - "::1/128"         # IPv6 loopback
-              - "::ffff:0:0/96"   # IPv4-mapped IPv6 bypass range
+              # Note: Kubernetes rejects ::ffff:0:0/96 under ::/0 because API validation parses IPv4-mapped CIDRs as 4-byte IPv4; IPv4-mapped ranges are enforced by the 0.0.0.0/0 except block and egress capability SSRF checks.
               - "64:ff9b::/96"    # NAT64 well-known prefix
               - "64:ff9b:1::/48"  # NAT64 local-use prefix
               - "100::/64"        # Discard-only prefix

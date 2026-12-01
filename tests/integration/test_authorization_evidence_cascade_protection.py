@@ -407,9 +407,7 @@ async def test_07_migration_upgrade_preserves_existing_evidence_records() -> Non
     cfg.set_main_option("script_location", str(root_dir / "migrations"))
     cfg.set_section_option("alembic:x", "db_name", iso_db_name)
 
-    super_url = (
-        f"postgresql://postgres:postgres@{settings.database_host}:{settings.database_port}/postgres"
-    )
+    super_url = f"postgresql://postgres@{settings.database_host}:{settings.database_port}/postgres"
     migrator_url = f"postgresql://{settings.migration_user}:{settings.migration_password}@{settings.database_host}:{settings.database_port}/{iso_db_name}"
     app_url = f"postgresql://{settings.database_user}:{settings.database_password}@{settings.database_host}:{settings.database_port}/{iso_db_name}"
 
@@ -421,7 +419,7 @@ async def test_07_migration_upgrade_preserves_existing_evidence_records() -> Non
     # Bootstrap schema structure and administrative procedures from init-db.sql
     init_sql = (root_dir / "docker" / "postgres" / "init-db.sql").read_text(encoding="utf-8")
     with psycopg.connect(
-        f"postgresql://postgres:postgres@{settings.database_host}:{settings.database_port}/{iso_db_name}",
+        f"postgresql://postgres@{settings.database_host}:{settings.database_port}/{iso_db_name}",
         autocommit=True,
     ) as init_conn:
         init_conn.execute(init_sql)

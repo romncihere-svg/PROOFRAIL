@@ -33,12 +33,35 @@ jobs:
       - run: lint-imports
       - run: pip-audit
       - run: bash -n scripts/verify_linux_egress_isolation.sh
+      - name: Verify PostgreSQL password authentication (positive and negative)
+        env:
+          PGPASSWORD: postgres_ci_password
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import psycopg
+
+          valid = "host=127.0.0.1 port=5432 dbname=postgres user=postgres password=postgres_ci_password"
+          with psycopg.connect(valid) as conn:
+              assert conn.execute("SELECT 1").fetchone() == (1,)
+          invalid = "host=127.0.0.1 port=5432 dbname=postgres user=postgres password=definitely-wrong"
+          try:
+              psycopg.connect(invalid)
+          except psycopg.OperationalError as exc:
+              assert "password authentication failed" in str(exc).lower()
+          else:
+              raise AssertionError("PostgreSQL accepted an incorrect password")
+          PY
       - name: Clean DB bootstrap & migration check (0001..0026)
         env:
           ENVIRONMENT: testing
           DATABASE_HOST: 127.0.0.1
           DATABASE_PORT: "5432"
           DATABASE_NAME: proofrail_test
+          POSTGRES_ADMIN_USER: postgres
+          POSTGRES_ADMIN_PASSWORD: postgres_ci_password
+          DISPATCHER_DATABASE_PASSWORD: proofrail_dispatcher_ci_password
+          PGPASSWORD: postgres_ci_password
           REDIS_URL: redis://127.0.0.1:6379/0
         run: |
           python scripts/clean_db_init.py
@@ -50,6 +73,10 @@ jobs:
           DATABASE_HOST: 127.0.0.1
           DATABASE_PORT: "5432"
           DATABASE_NAME: proofrail_test
+          POSTGRES_ADMIN_USER: postgres
+          POSTGRES_ADMIN_PASSWORD: postgres_ci_password
+          DISPATCHER_DATABASE_PASSWORD: proofrail_dispatcher_ci_password
+          PGPASSWORD: postgres_ci_password
           REDIS_URL: redis://127.0.0.1:6379/0
         run: pytest -v --tb=short
 
@@ -88,7 +115,7 @@ jobs:
           bash scripts/verify_linux_egress_isolation.sh --mode docker 2>&1 | tee artifacts/docker/docker-verification.log
           grep -q "Worker reaches proofrail-egress-proxy:8443" artifacts/docker/docker-verification.log
       - name: Upload Linux & Docker firewall verification artifacts
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: linux-netns-docker-isolation-evidence
@@ -105,17 +132,60 @@ jobs:
           sudo sysctl -w net.ipv6.conf.all.disable_ipv6=0
           sudo sysctl -w net.ipv6.conf.default.disable_ipv6=0
           sudo sysctl -w net.ipv6.conf.all.forwarding=1
-      - name: Install kubectl, Kind, and Cilium CLI
+      - name: Install kubectl, Kind, and Cilium CLI (pinned versions & SHA-256 verified)
         run: |
-          curl -fsSLo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
-          chmod +x /usr/local/bin/kind
-          curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-          chmod +x /usr/local/bin/kubectl
-          curl -fsSL https://raw.githubusercontent.com/cilium/cilium-cli/main/stable.txt -o cilium-version.txt
-          CILIUM_CLI_VERSION="$(cat cilium-version.txt)"
-          curl -L --fail --remote-name-all "https://github.com/cilium/cilium-cli/releases/download/${CILIUM_CLI_VERSION}/cilium-linux-amd64.tar.gz"
-          sudo tar xzvfC cilium-linux-amd64.tar.gz /usr/local/bin
-          rm -f cilium-linux-amd64.tar.gz cilium-version.txt
+          set -euo pipefail
+          KIND_VERSION="v0.26.0"
+          KIND_SHA256="d445b44c28297bc23fd67e51cc24bb294ae7b977712be2d4d312883d0835829b"
+          KUBECTL_VERSION="v1.32.3"
+          KUBECTL_SHA256="ab209d0c5134b61486a0486585604a616a5bb2fc07df46d304b3c95817b2d79f"
+          CILIUM_CLI_VERSION="v0.18.3"
+          CILIUM_SHA256="5fe565f3b98b5846b867319aa76bc057fca37894d80db56edc20e4e809d10b25"
+
+          TMP_BIN_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_BIN_DIR"' EXIT
+
+          download_verified() {
+            local name="$1"
+            local url="$2"
+            local expected_sha="$3"
+            local dest="$4"
+            local code
+            code="$(curl -sSL -w '%{http_code}' -o "$dest" "$url")"
+            if [[ "$code" != "200" ]]; then
+              echo "ERROR: Download failed for $name from $url (HTTP status=$code)" >&2
+              head -c 512 "$dest" >&2 || true
+              return 1
+            fi
+            echo "${expected_sha}  ${dest}" | sha256sum -c -
+          }
+
+          download_verified \
+            "kind ${KIND_VERSION}" \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64" \
+            "$KIND_SHA256" \
+            "${TMP_BIN_DIR}/kind"
+          sudo install -m 0755 "${TMP_BIN_DIR}/kind" /usr/local/bin/kind
+
+          download_verified \
+            "kubectl ${KUBECTL_VERSION}" \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            "$KUBECTL_SHA256" \
+            "${TMP_BIN_DIR}/kubectl"
+          sudo install -m 0755 "${TMP_BIN_DIR}/kubectl" /usr/local/bin/kubectl
+
+          download_verified \
+            "cilium-cli ${CILIUM_CLI_VERSION}" \
+            "https://github.com/cilium/cilium-cli/releases/download/${CILIUM_CLI_VERSION}/cilium-linux-amd64.tar.gz" \
+            "$CILIUM_SHA256" \
+            "${TMP_BIN_DIR}/cilium-linux-amd64.tar.gz"
+          tar -xzf "${TMP_BIN_DIR}/cilium-linux-amd64.tar.gz" -C "${TMP_BIN_DIR}"
+          test -f "${TMP_BIN_DIR}/cilium"
+          sudo install -m 0755 "${TMP_BIN_DIR}/cilium" /usr/local/bin/cilium
+
+          kind version
+          kubectl version --client
+          cilium version --client
       - name: Build local PROOFRAIL image & load into Dual-Stack Kind Cluster with Cilium
         run: |
           set -euo pipefail
@@ -136,6 +206,7 @@ jobs:
           cilium install \
             --set ipv6.enabled=true \
             --set ipam.mode=kubernetes \
+            --set kubeProxyReplacement=true \
             --set hubble.enabled=true \
             --set hubble.relay.enabled=true \
             --wait
@@ -172,7 +243,24 @@ jobs:
                 imagePullPolicy: Never
                 ports:
                   - containerPort: 8443
-                command: ["python3", "-c", "import socket, time; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0); s.bind(('::', 8443)); s.listen(16); exec('while True:\n c,_=s.accept(); c.close()')"]
+                command:
+                  - python3
+                  - -c
+                  - |
+                    import socket
+                    s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                    s.bind(("::", 8443))
+                    s.listen(32)
+                    while True:
+                        c, _ = s.accept()
+                        c.close()
+                readinessProbe:
+                  tcpSocket:
+                    port: 8443
+                  initialDelaySeconds: 1
+                  periodSeconds: 1
           ---
           apiVersion: v1
           kind: Service
@@ -193,12 +281,73 @@ jobs:
           kubectl apply -n proofrail -f deploy/k8s/network-policy-worker.yaml
           kubectl apply -n proofrail -f deploy/k8s/network-policy-proxy.yaml
           kubectl wait -n proofrail --for=condition=Ready pod/proofrail-worker-ci pod/proofrail-proxy-ci --timeout=120s
-          kubectl get nodes,pods,svc,netpol -A -o wide | tee artifacts/k8s/cluster-topology.txt
           PROXY_SVC_IPS="$(kubectl get svc -n proofrail proofrail-egress-proxy -o jsonpath='{.spec.clusterIPs[*]}')"
           WORKER_IPS="$(kubectl get pod -n proofrail proofrail-worker-ci -o jsonpath='{.status.podIPs[*].ip}')"
-          echo "Proxy ClusterIPs=$PROXY_SVC_IPS Worker PodIPs=$WORKER_IPS" | tee artifacts/k8s/dualstack-ips.txt
+          PROXY_IPS="$(kubectl get pod -n proofrail proofrail-proxy-ci -o jsonpath='{.status.podIPs[*].ip}')"
+          for p in $(kubectl get pods -n kube-system -l k8s-app=cilium -o name); do
+            for _ in $(seq 1 30); do
+              if kubectl exec -n kube-system "$p" -- cilium-dbg service list | grep -A1 "8443/TCP" | grep -q "(active)"; then
+                break
+              fi
+              sleep 1
+            done
+          done
+          kubectl get nodes,pods,svc,endpointslices,netpol -A -o wide | tee artifacts/k8s/cluster-topology.txt
+          echo "Proxy ClusterIPs=$PROXY_SVC_IPS Proxy PodIPs=$PROXY_IPS Worker PodIPs=$WORKER_IPS" | tee artifacts/k8s/dualstack-ips.txt
           echo "$PROXY_SVC_IPS" | grep -qE '[0-9]+\.' && echo "$PROXY_SVC_IPS" | grep -q ':'
           echo "$WORKER_IPS" | grep -qE '[0-9]+\.' && echo "$WORKER_IPS" | grep -q ':'
+      - name: Configure isolated external IPv6 HTTPS peer when runner lacks WAN IPv6
+        run: |
+          set -euo pipefail
+          if python3 -c "import socket; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(3); s.connect(('2606:4700:4700::1111', 443)); s.close()" 2>/dev/null; then
+            echo "Runner has direct public IPv6 WAN connectivity to 2606:4700:4700::1111:443."
+            exit 0
+          fi
+          echo "Runner lacks public IPv6 default route; starting isolated external IPv6 TCP/443 peer netns (2620:fe::fe)."
+          EXT_V6="2620:fe::fe"
+          KIND_BR="$(ip -6 route show fc00:f853:ccd:e793::/64 | awk '{print $3; exit}')"
+          WORKER_ETH0_V6="$(docker exec proofrail-ci-worker ip -6 -o addr show dev eth0 scope global | awk '{print $4}' | cut -d/ -f1 | head -n 1)"
+          WORKER_POD_V6_CIDR="$(kubectl get node proofrail-ci-worker -o jsonpath='{range .spec.podCIDRs[*]}{.}{"\n"}{end}' | grep ':' | head -n 1 || true)"
+          sudo ip netns add pr_k8s_ext
+          sudo ip link add pr_ext_h type veth peer name pr_ext_n
+          sudo ip link set pr_ext_n netns pr_k8s_ext
+          sudo ip -6 addr add fc00:dead:beef::1/64 dev pr_ext_h nodad
+          sudo ip link set pr_ext_h up
+          sudo sysctl -w net.ipv6.conf.pr_ext_h.forwarding=1 >/dev/null || true
+          sudo ip netns exec pr_k8s_ext sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null
+          sudo ip netns exec pr_k8s_ext sysctl -w net.ipv6.conf.default.disable_ipv6=0 >/dev/null
+          sudo ip netns exec pr_k8s_ext ip link set lo up
+          sudo ip netns exec pr_k8s_ext ip -6 addr add "${EXT_V6}/128" dev lo nodad
+          sudo ip netns exec pr_k8s_ext ip -6 addr add fc00:dead:beef::2/64 dev pr_ext_n nodad
+          sudo ip netns exec pr_k8s_ext ip link set pr_ext_n up
+          sudo ip netns exec pr_k8s_ext ip -6 route add default via fc00:dead:beef::1 dev pr_ext_n
+          sudo ip -6 route replace "${EXT_V6}/128" via fc00:dead:beef::2 dev pr_ext_h
+          if [[ -n "$WORKER_POD_V6_CIDR" && -n "$WORKER_ETH0_V6" && -n "$KIND_BR" ]]; then
+            sudo ip -6 route replace "${WORKER_POD_V6_CIDR}" via "${WORKER_ETH0_V6}" dev "${KIND_BR}"
+          fi
+          if [[ -n "$KIND_BR" ]]; then
+            sudo ip6tables -I FORWARD 1 -i "${KIND_BR}" -o pr_ext_h -j ACCEPT
+            sudo ip6tables -I FORWARD 1 -i pr_ext_h -o "${KIND_BR}" -j ACCEPT
+          fi
+          sudo ip netns exec pr_k8s_ext python3 -c "
+          import socket
+          s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind(('${EXT_V6}', 443))
+          s.listen(64)
+          while True:
+              c, _ = s.accept()
+              c.close()
+          " </dev/null >/tmp/pr_k8s_ext.log 2>&1 &
+          for _ in $(seq 1 20); do
+            if docker exec proofrail-ci-worker python3 -c "import socket; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(2); s.connect(('${EXT_V6}', 443)); s.close()" 2>/dev/null; then
+              echo "Confirmed Kind worker node reaches external peer [${EXT_V6}]:443 over kernel IPv6 routing."
+              break
+            fi
+            sleep 0.5
+          done
+          docker exec proofrail-ci-worker python3 -c "import socket; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(2); s.connect(('${EXT_V6}', 443)); s.close()"
+          echo "PROOFRAIL_K8S_EXTERNAL_V6=${EXT_V6}" >> "$GITHUB_ENV"
       - name: Run dual-stack Kubernetes Cilium egress verification (fail if IPv4 or IPv6 untested)
         run: |
           set -euo pipefail
@@ -207,15 +356,16 @@ jobs:
           grep -q "IPv6" artifacts/k8s/k8s-cni-verification.log
           grep -q "ALL KUBERNETES DUAL-STACK CNI & ATTRIBUTABLE POLICY CHECKS PASSED" artifacts/k8s/k8s-cni-verification.log
       - name: Collect Cilium policy verdicts, counters, and endpoint lists
-        if: always()
+        if: success()
         run: |
+          set -euo pipefail
           for p in $(kubectl get pods -n kube-system -l k8s-app=cilium -o name); do
             echo "=== $p ===" >> artifacts/k8s/cilium-state.log
-            kubectl exec -n kube-system "$p" -- cilium-dbg policy get >> artifacts/k8s/cilium-state.log 2>&1 || true
-            kubectl exec -n kube-system "$p" -- cilium-dbg metrics list >> artifacts/k8s/cilium-metrics.log 2>&1 || true
+            kubectl exec -n kube-system "$p" -- cilium-dbg policy get >> artifacts/k8s/cilium-state.log 2>&1
+            kubectl exec -n kube-system "$p" -- cilium-dbg metrics list >> artifacts/k8s/cilium-metrics.log 2>&1
           done
       - name: Upload dual-stack Cilium verification evidence artifacts
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: k8s-dual-stack-cilium-evidence

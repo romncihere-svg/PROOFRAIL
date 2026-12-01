@@ -1313,7 +1313,10 @@ def test_p0_47_workflow_eliminates_all_context_interpolation_in_run_steps() -> N
     val_idx = next(i for i, n in enumerate(step_names_job1) if "Validate workflow-dispatch" in n)
     oidc_idx = next(i for i, n in enumerate(step_names_job1) if "Configure AWS credentials" in n)
     assert val_idx < oidc_idx
-    assert wf["jobs"]["aws-c6i-aurora-benchmarks"]["steps"][oidc_idx]["with"]["mask-aws-account-id"] is True
+    assert (
+        wf["jobs"]["aws-c6i-aurora-benchmarks"]["steps"][oidc_idx]["with"]["mask-aws-account-id"]
+        is True
+    )
 
     # Step-level env mappings present and double-quoted in run: blocks
     val_step = wf["jobs"]["aws-c6i-aurora-benchmarks"]["steps"][val_idx]
@@ -1388,7 +1391,10 @@ def test_p0_47_workflow_input_validation_blocks_shell_injection_and_malformed_va
         ("rds_cluster_id", "1starts-with-digit"),
         ("rds_cluster_id", "ends-with-hyphen-"),
         ("rds_cluster_id", "double--hyphen"),
-        ("load_balancer_arn", "arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/alb/0123456789abcdef"),
+        (
+            "load_balancer_arn",
+            "arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/alb/0123456789abcdef",
+        ),
         ("users", "0"),
         ("users", "-5"),
         ("users", "1001"),
@@ -1493,7 +1499,10 @@ def test_p0_48_ssm_inventory_requires_online_ping_and_fresh_timestamp(tmp_path: 
     assert ev_online["ec2"]["target_os_status"] == "VERIFIED"
     assert ev_online["ec2"]["target_os_source"] == "ssm_instance_information"
     assert ev_online["ec2"]["ssm_ping_status"] == "Online"
-    assert ev_online["ec2"]["target_os_inventory_timestamp"] == (ref_now - timedelta(minutes=2)).isoformat()
+    assert (
+        ev_online["ec2"]["target_os_inventory_timestamp"]
+        == (ref_now - timedelta(minutes=2)).isoformat()
+    )
 
     # 2. Disconnected, stale, missing, naive, and future SSM cases -> fallback unknown/UNVERIFIED on generic AMI
     generic_ec2 = _FakeEC2(
@@ -1505,7 +1514,11 @@ def test_p0_48_ssm_inventory_requires_online_ping_and_fresh_timestamp(tmp_path: 
     bad_ssm_cases = [
         ("ConnectionLost", ref_now - timedelta(seconds=10), "ssm_ping_status_ConnectionLost"),
         ("Inactive", ref_now - timedelta(seconds=10), "ssm_ping_status_Inactive"),
-        ("Online", ref_now - timedelta(seconds=SSM_INVENTORY_MAX_AGE_SECONDS + 120), "ssm_stale_last_ping"),
+        (
+            "Online",
+            ref_now - timedelta(seconds=SSM_INVENTORY_MAX_AGE_SECONDS + 120),
+            "ssm_stale_last_ping",
+        ),
         ("Online", None, "ssm_missing_or_invalid_last_ping"),
         ("Online", datetime(2026, 11, 27, 12, 0, 0), "ssm_missing_or_invalid_last_ping"),
         ("Online", ref_now + timedelta(minutes=10), "ssm_future_last_ping"),

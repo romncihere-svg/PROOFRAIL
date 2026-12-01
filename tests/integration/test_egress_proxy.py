@@ -4916,10 +4916,11 @@ async def test_48_p0_10_hardened_k8s_network_policies_full_cidrs_and_ipv6() -> N
     }
     assert expected_ipv4_except.issubset(ip_blocks["0.0.0.0/0"])
 
+    # Note: Kubernetes API validation rejects ::ffff:0:0/96 inside ::/0 except lists
+    # because Go net.ParseCIDR converts IPv4-mapped CIDRs to 4-byte IPv4 addresses.
     expected_ipv6_except = {
         "::/128",
         "::1/128",
-        "::ffff:0:0/96",
         "64:ff9b::/96",
         "64:ff9b:1::/48",
         "100::/64",

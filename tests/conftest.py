@@ -15,6 +15,7 @@ os.environ["DATABASE_NAME"] = "proofrail_test"
 os.environ["ENFORCE_TENANT_ISOLATION"] = "true"
 os.environ["DEFAULT_TENANT_ID"] = "00000000-0000-0000-0000-000000000001"
 
+from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from proofrail.core.config import get_settings
@@ -33,7 +34,14 @@ def ensure_test_auth_secret_provisioned() -> None:
         settings = get_settings()
         # Ensure proofrail_recovery and proofrail_dispatcher roles exist and have database connect privileges
         try:
-            admin_url = f"postgresql+asyncpg://postgres@{settings.database_host}:{settings.database_port}/{settings.database_name}"
+            admin_url = URL.create(
+                "postgresql+asyncpg",
+                username=os.environ.get("POSTGRES_ADMIN_USER", "postgres"),
+                password=os.environ["POSTGRES_ADMIN_PASSWORD"],
+                host=settings.database_host,
+                port=settings.database_port,
+                database=settings.database_name,
+            ).render_as_string(hide_password=False)
             admin_engine = create_async_engine(admin_url, echo=False)
             async with admin_engine.begin() as admin_conn:
                 await admin_conn.execute(
@@ -110,7 +118,14 @@ def ensure_test_auth_secret_provisioned() -> None:
 
         # Clean up any lingering dispatching actions from prior test runs
         try:
-            clean_url = f"postgresql+asyncpg://postgres@{settings.database_host}:{settings.database_port}/{settings.database_name}"
+            clean_url = URL.create(
+                "postgresql+asyncpg",
+                username=os.environ.get("POSTGRES_ADMIN_USER", "postgres"),
+                password=os.environ["POSTGRES_ADMIN_PASSWORD"],
+                host=settings.database_host,
+                port=settings.database_port,
+                database=settings.database_name,
+            ).render_as_string(hide_password=False)
             clean_engine = create_async_engine(clean_url, echo=False)
             async with clean_engine.begin() as clean_conn:
                 await clean_conn.execute(

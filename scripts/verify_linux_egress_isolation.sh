@@ -52,6 +52,37 @@ require_ipv6_kernel() {
     }
 }
 
+_NETNS_WORKER=""
+_NETNS_PROXY=""
+_NETNS_TARGET=""
+_NETNS_TLS_DIR=""
+_NETNS_TARGET_PID=""
+_NETNS_PROXY_PID=""
+
+cleanup_netns() {
+    set +eu
+    for pid_var in "$_NETNS_TARGET_PID" "$_NETNS_PROXY_PID"; do
+        if [[ -n "${pid_var:-}" ]]; then
+            kill "$pid_var" >/dev/null 2>&1 || true
+            wait "$pid_var" >/dev/null 2>&1 || true
+        fi
+    done
+    for ns in "${_NETNS_WORKER:-}" "${_NETNS_PROXY:-}" "${_NETNS_TARGET:-}"; do
+        if [[ -n "$ns" ]]; then
+            for npid in $(ip netns pids "$ns" 2>/dev/null || true); do
+                kill -KILL "$npid" >/dev/null 2>&1 || true
+            done
+            ip netns del "$ns" >/dev/null 2>&1 || true
+        fi
+    done
+    if [[ -n "${_NETNS_TLS_DIR:-}" && -d "${_NETNS_TLS_DIR:-}" ]]; then
+        rm -rf "$_NETNS_TLS_DIR" >/dev/null 2>&1 || true
+    fi
+    _NETNS_TARGET_PID=""
+    _NETNS_PROXY_PID=""
+    _NETNS_TLS_DIR=""
+}
+
 run_netns_verification() {
     if [[ "$(uname -s)" != "Linux" ]]; then
         echo "ERROR: Linux network namespaces require a Linux kernel (current OS: $(uname -s))."
@@ -69,22 +100,14 @@ run_netns_verification() {
     local NS_WORKER="pr_worker_$$"
     local NS_PROXY="pr_proxy_$$"
     local NS_TARGET="pr_target_$$"
+    _NETNS_WORKER="$NS_WORKER"
+    _NETNS_PROXY="$NS_PROXY"
+    _NETNS_TARGET="$NS_TARGET"
+    trap cleanup_netns EXIT
+
     local TMP_TLS_DIR=""
-    local TARGET_PID=""
-    local PROXY_HEALTH_PID=""
-
-    cleanup() {
-        set +e
-        [[ -n "$TARGET_PID" ]] && kill "$TARGET_PID" >/dev/null 2>&1 || true
-        [[ -n "$PROXY_HEALTH_PID" ]] && kill "$PROXY_HEALTH_PID" >/dev/null 2>&1 || true
-        [[ -n "$TMP_TLS_DIR" && -d "$TMP_TLS_DIR" ]] && rm -rf "$TMP_TLS_DIR"
-        ip netns del "$NS_WORKER" >/dev/null 2>&1 || true
-        ip netns del "$NS_PROXY" >/dev/null 2>&1 || true
-        ip netns del "$NS_TARGET" >/dev/null 2>&1 || true
-    }
-    trap cleanup EXIT
-
     TMP_TLS_DIR="$(mktemp -d)"
+    _NETNS_TLS_DIR="$TMP_TLS_DIR"
 
     echo "[1/8] Generating ephemeral TLS SAN cert (target.proofrail.test, 198.51.100.2, 2001:db8:100::2)..."
     python3 - "$TMP_TLS_DIR" <<'PY'
@@ -212,30 +235,44 @@ PY
     done
 
     echo "[4/8] Starting dual-stack proxy listeners (8443) and TLS target listeners (443)..."
-    ip netns exec "$NS_PROXY" python3 - <<'PY' &
-import socket, threading
+    cat <<'PY' > "${TMP_TLS_DIR}/proxy_listener.py"
+import socket
+import threading
+import traceback
 
 def serve_proxy(family, bind_addr):
-    s = socket.socket(family, socket.SOCK_STREAM)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind((bind_addr, 8443))
-    s.listen(16)
-    while True:
-        c, _ = s.accept()
-        c.recv(4096)
-        c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n{"proxy":"good"}')
-        c.close()
+    try:
+        s = socket.socket(family, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((bind_addr, 8443))
+        s.listen(16)
+        while True:
+            c, _ = s.accept()
+            try:
+                c.recv(4096)
+                c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n{"proxy":"good"}')
+            except Exception:
+                pass
+            finally:
+                c.close()
+    except Exception:
+        traceback.print_exc()
 
 t4 = threading.Thread(target=serve_proxy, args=(socket.AF_INET, "10.200.1.1"), daemon=True)
 t6 = threading.Thread(target=serve_proxy, args=(socket.AF_INET6, "fd00:200:1::1"), daemon=True)
 t4.start()
 t6.start()
-t4.join()
+threading.Event().wait()
 PY
-    PROXY_HEALTH_PID=$!
+    ip netns exec "$NS_PROXY" python3 "${TMP_TLS_DIR}/proxy_listener.py" </dev/null >"${TMP_TLS_DIR}/proxy_listener.log" 2>&1 &
+    _NETNS_PROXY_PID=$!
 
-    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY' &
-import socket, ssl, sys, threading
+    cat <<'PY' > "${TMP_TLS_DIR}/target_listener.py"
+import socket
+import ssl
+import sys
+import threading
+import traceback
 
 tls_dir = sys.argv[1]
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -254,41 +291,84 @@ def handle(conn):
         conn.close()
 
 def serve_tls(family, bind_addr):
-    srv = socket.socket(family, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind((bind_addr, 443))
-    srv.listen(32)
-    while True:
-        c, _ = srv.accept()
-        try:
-            tls_c = ctx.wrap_socket(c, server_side=True)
-            threading.Thread(target=handle, args=(tls_c,), daemon=True).start()
-        except Exception:
-            c.close()
+    try:
+        srv = socket.socket(family, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind((bind_addr, 443))
+        srv.listen(32)
+        while True:
+            c, _ = srv.accept()
+            try:
+                tls_c = ctx.wrap_socket(c, server_side=True)
+                threading.Thread(target=handle, args=(tls_c,), daemon=True).start()
+            except Exception:
+                c.close()
+    except Exception:
+        traceback.print_exc()
 
 t4 = threading.Thread(target=serve_tls, args=(socket.AF_INET, "198.51.100.2"), daemon=True)
 t6 = threading.Thread(target=serve_tls, args=(socket.AF_INET6, "2001:db8:100::2"), daemon=True)
 t4.start()
 t6.start()
-t4.join()
+threading.Event().wait()
 PY
-    TARGET_PID=$!
-    sleep 0.7
+    ip netns exec "$NS_TARGET" python3 "${TMP_TLS_DIR}/target_listener.py" "$TMP_TLS_DIR" </dev/null >"${TMP_TLS_DIR}/target_listener.log" 2>&1 &
+    _NETNS_TARGET_PID=$!
 
-    # Verify target TLS listeners are live inside NS_TARGET so worker failures cannot be misattributed to down listeners
-    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY'
-import socket, ssl, sys
+    # Wait until both NS_TARGET TLS listeners (IPv4 & IPv6 port 443) are bound and accepting connections
+    if ! ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY'
+import socket, ssl, sys, time
+
 ctx = ssl.create_default_context(cafile=f"{sys.argv[1]}/target.crt")
 ctx.check_hostname = True
 ctx.verify_mode = ssl.CERT_REQUIRED
-for fam, ip in ((socket.AF_INET, "198.51.100.2"), (socket.AF_INET6, "2001:db8:100::2")):
-    s = socket.socket(fam, socket.SOCK_STREAM)
-    s.settimeout(2.0)
-    s.connect((ip, 443))
-    with ctx.wrap_socket(s, server_hostname="target.proofrail.test") as tls_s:
-        assert tls_s.getpeercert() is not None
-print("PASS: Controlled IPv4 & IPv6 TLS target listeners confirmed healthy on port 443.")
+
+last_err = None
+for _ in range(25):
+    try:
+        for fam, ip in ((socket.AF_INET, "198.51.100.2"), (socket.AF_INET6, "2001:db8:100::2")):
+            s = socket.socket(fam, socket.SOCK_STREAM)
+            s.settimeout(1.5)
+            s.connect((ip, 443))
+            with ctx.wrap_socket(s, server_hostname="target.proofrail.test") as tls_s:
+                assert tls_s.getpeercert() is not None
+        print("PASS: Controlled IPv4 & IPv6 TLS target listeners confirmed healthy on port 443.")
+        sys.exit(0)
+    except Exception as exc:
+        last_err = exc
+        time.sleep(0.2)
+
+print(f"ERROR: TLS target listeners failed to start: {last_err}", file=sys.stderr)
+sys.exit(1)
 PY
+    then
+        cat "${TMP_TLS_DIR}/target_listener.log" || true
+        exit 1
+    fi
+
+    if ! ip netns exec "$NS_WORKER" python3 - <<'PY'
+import socket, sys, time
+
+last_err = None
+for _ in range(25):
+    try:
+        for fam, host in ((socket.AF_INET, "10.200.1.1"), (socket.AF_INET6, "fd00:200:1::1")):
+            s = socket.socket(fam, socket.SOCK_STREAM)
+            s.settimeout(1.5)
+            s.connect((host, 8443))
+            s.close()
+        sys.exit(0)
+    except Exception as exc:
+        last_err = exc
+        time.sleep(0.2)
+
+print(f"ERROR: Proxy listeners on 8443 not ready: {last_err}", file=sys.stderr)
+sys.exit(1)
+PY
+    then
+        cat "${TMP_TLS_DIR}/proxy_listener.log" || true
+        exit 1
+    fi
 
     echo "[5/8] BOUNDARY TEST A: Worker -> Proxy (10.200.1.1:8443 & [fd00:200:1::1]:8443) MUST SUCCEED..."
     ip netns exec "$NS_WORKER" python3 - <<'PY'
@@ -438,18 +518,19 @@ PY
     ip netns exec "$NS_PROXY" ip6tables -L OUTPUT -v -n --line-numbers | head -n 6
 
     echo "[PROOFRAIL M3-01 P0-14A] ALL LINUX KERNEL IPv4 + IPv6 ISOLATION CHECKS PASSED."
+    cleanup_netns
 }
 
 run_docker_verification() {
     local COMPOSE_FILE="docker/compose/docker-compose.egress-boundary.yml"
     echo "[1/4] Validating Docker Compose config ($COMPOSE_FILE)..."
     docker compose -f "$COMPOSE_FILE" config -q
-    echo "[2/4] Starting isolated containers..."
-    docker compose -f "$COMPOSE_FILE" up -d
+    echo "[2/4] Building and starting isolated containers..."
+    docker compose -f "$COMPOSE_FILE" up -d --build
     trap 'docker compose -f docker/compose/docker-compose.egress-boundary.yml down -v' EXIT
 
     echo "[3/4] Testing direct external egress from proofrail-worker container (MUST FAIL)..."
-    docker exec proofrail-worker python - <<'PY'
+    if ! docker exec -i proofrail-worker python - <<'PY'
 import socket, sys
 for label, fam, target_ip in (
     ("IPv4", socket.AF_INET, "1.1.1.1"),
@@ -466,13 +547,34 @@ for label, fam, target_ip in (
     finally:
         s.close()
 PY
+    then
+        docker compose -f "$COMPOSE_FILE" ps || true
+        docker compose -f "$COMPOSE_FILE" logs --tail=60 proofrail-egress-proxy proofrail-worker || true
+        exit 1
+    fi
     echo "[4/4] Verifying worker -> proofrail-egress-proxy:8443 reachability..."
-    docker exec proofrail-worker python - <<'PY'
-import urllib.request
-with urllib.request.urlopen("http://proofrail-egress-proxy:8443/egress/v1/health", timeout=5) as r:
-    assert r.status == 200
-print("PASS: Worker reaches proofrail-egress-proxy:8443 cleanly.")
+    if ! docker exec -i proofrail-worker python - <<'PY'
+import sys, time, urllib.request
+
+last_err = None
+for _ in range(30):
+    try:
+        with urllib.request.urlopen("http://proofrail-egress-proxy:8443/egress/v1/health", timeout=3) as r:
+            if r.status == 200:
+                print("PASS: Worker reaches proofrail-egress-proxy:8443 cleanly.")
+                sys.exit(0)
+    except Exception as exc:
+        last_err = exc
+    time.sleep(1)
+
+print(f"FAILURE: proofrail-egress-proxy:8443 did not become healthy in time: {last_err}", file=sys.stderr)
+sys.exit(1)
 PY
+    then
+        docker compose -f "$COMPOSE_FILE" ps || true
+        docker compose -f "$COMPOSE_FILE" logs --tail=60 proofrail-egress-proxy proofrail-worker || true
+        exit 1
+    fi
 }
 
 run_k8s_cni_verification() {
@@ -499,8 +601,8 @@ run_k8s_cni_verification() {
     local MONITOR_PIDS=""
 
     cleanup_k8s() {
-        set +e
-        for mpid in $MONITOR_PIDS; do
+        set +eu
+        for mpid in ${MONITOR_PIDS:-}; do
             kill "$mpid" >/dev/null 2>&1 || true
         done
         kubectl delete svc -n "$NAMESPACE" "$TARGET_SVC" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -730,11 +832,40 @@ for label, fam, ip, port in (
 print(f"PASS (Positive Control 1): Unrestricted control pod reached target pod ({t4},{t6}) & dual-stack service ({s4},{s6}:443/80).")
 PY
 
-    kubectl exec -i -n "$NAMESPACE" "$WORKER_POD" -- python3 - "$PROXY_IPV4" "$PROXY_IPV6" <<'PY'
+    if ! kubectl exec -i -n "$NAMESPACE" "$WORKER_POD" -- python3 - "$PROXY_IPV4" "$PROXY_IPV6" <<'PY'
 import socket, sys
+
 p4, p6 = sys.argv[1], sys.argv[2]
-s_dns = socket.create_connection(("proofrail-egress-proxy", 8443), timeout=3)
-s_dns.close()
+addrs = socket.getaddrinfo("proofrail-egress-proxy", 8443, 0, socket.SOCK_STREAM)
+print("Resolved proofrail-egress-proxy:8443 ->", [a[4] for a in addrs])
+try:
+    s_dns = socket.create_connection(("proofrail-egress-proxy", 8443), timeout=3)
+    s_dns.close()
+    print("PASS: DNS Service connection proofrail-egress-proxy:8443 succeeded.")
+except OSError as exc:
+    print(f"DIAG: create_connection(('proofrail-egress-proxy', 8443)) raised {type(exc).__name__} errno={exc.errno}: {exc}")
+    for fam, sa in ((a[0], a[4]) for a in addrs):
+        s_t = socket.socket(fam, socket.SOCK_STREAM)
+        s_t.settimeout(2)
+        try:
+            s_t.connect(sa)
+            print(f"DIAG: direct Service addr {sa} SUCCEEDED")
+        except OSError as e2:
+            print(f"DIAG: direct Service addr {sa} FAILED {type(e2).__name__} errno={e2.errno}: {e2}")
+        finally:
+            s_t.close()
+    for label, fam, host in (("Proxy Pod IPv4", socket.AF_INET, p4), ("Proxy Pod IPv6", socket.AF_INET6, p6)):
+        s_p = socket.socket(fam, socket.SOCK_STREAM)
+        s_p.settimeout(2)
+        try:
+            s_p.connect((host, 8443))
+            print(f"DIAG: {label} ({host}:8443) SUCCEEDED")
+        except OSError as e3:
+            print(f"DIAG: {label} ({host}:8443) FAILED {type(e3).__name__} errno={e3.errno}: {e3}")
+        finally:
+            s_p.close()
+    sys.exit(1)
+
 for fam, host in ((socket.AF_INET, p4), (socket.AF_INET6, p6)):
     s = socket.socket(fam, socket.SOCK_STREAM)
     s.settimeout(3)
@@ -742,6 +873,16 @@ for fam, host in ((socket.AF_INET, p4), (socket.AF_INET6, p6)):
     s.close()
 print(f"PASS (Positive Control 2): Worker -> Proxy TCP/8443 reachable (DNS, {p4}, {p6}).")
 PY
+    then
+        echo "=== DIAGNOSTICS ON POSITIVE CONTROL 2 FAILURE ===" >&2
+        kubectl get endpointslices -n "$NAMESPACE" -o wide >&2 || true
+        if [[ "$CNI_KIND" == "cilium" ]]; then
+            local W_AGENT_NS W_AGENT_POD
+            read -r W_AGENT_NS W_AGENT_POD < <(python3 -c 'import json, sys; m=json.loads(sys.argv[1])["agent_pods_by_node"][sys.argv[2]]; print(m[0], m[1])' "$CNI_ID_JSON" "$WORKER_NODE")
+            kubectl exec -n "$W_AGENT_NS" "$W_AGENT_POD" -- sh -c 'cilium-dbg status --brief; cilium-dbg service list; cilium-dbg policy get; cilium-dbg endpoint list' >&2 || true
+        fi
+        exit 1
+    fi
 
     kubectl exec -i -n "$NAMESPACE" "$PROXY_POD" -- python3 - "$EXTERNAL_V4" "$EXTERNAL_V6" <<'PY'
 import socket, sys
@@ -749,8 +890,13 @@ e4, e6 = sys.argv[1], sys.argv[2]
 for label, fam, ip in (("External IPv4:443", socket.AF_INET, e4), ("External IPv6:443", socket.AF_INET6, e6)):
     s = socket.socket(fam, socket.SOCK_STREAM)
     s.settimeout(4)
-    s.connect((ip, 443))
-    s.close()
+    try:
+        s.connect((ip, 443))
+    except OSError as exc:
+        print(f"ERROR (Positive Control 3): Proxy -> {label} ({ip}:443) failed with {type(exc).__name__} errno={exc.errno}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        s.close()
 print(f"PASS (Positive Control 3): Authorized proxy reached external HTTPS IPv4 ({e4}:443) and IPv6 ([{e6}]:443).")
 PY
 
@@ -778,7 +924,7 @@ if cni_kind == "cilium":
     for node in dict.fromkeys([w_node, p_node]):
         ns, pod = agent_map[node]
         eps.extend(json.loads(kexec(ns, pod, "if command -v cilium-dbg >/dev/null 2>&1; then cilium-dbg endpoint list -o json; else cilium endpoint list -o json; fi") or "[]"))
-        metrics.append(kexec(ns, pod, "if command -v cilium-dbg >/dev/null 2>&1; then cilium-dbg metrics list | grep -E 'cilium_drop_count_total|policy'; else cilium metrics list | grep -E 'cilium_drop_count_total|policy'; fi"))
+        metrics.append(kexec(ns, pod, "if command -v cilium-dbg >/dev/null 2>&1; then cilium-dbg metrics list | grep -E 'cilium_drop_count_total|cilium_policy|policy'; else cilium metrics list | grep -E 'cilium_drop_count_total|cilium_policy|policy'; fi"))
     data["endpoints_json"] = json.dumps(eps)
     data["metrics_text"] = "\n".join(metrics)
 elif cni_kind == "calico":
@@ -1032,7 +1178,17 @@ bundle = {
 PY
 
     local VERIFY_OUT
-    VERIFY_OUT="$(python3 "$VERIFIER_PY" verify-evidence --input "${TMP_K8S_DIR}/evidence_bundle.json")"
+    if ! VERIFY_OUT="$(python3 "$VERIFIER_PY" verify-evidence --input "${TMP_K8S_DIR}/evidence_bundle.json")"; then
+        python3 - "${TMP_K8S_DIR}/evidence_bundle.json" <<'PY' >&2 || true
+import json, sys
+from pathlib import Path
+b = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+for key in ("worker_before", "worker_after", "proxy_before", "proxy_after"):
+    print(f"=== DIAG {key}.metrics_text ===", file=sys.stderr)
+    print((b.get(key) or {}).get("metrics_text", "")[:2000], file=sys.stderr)
+PY
+        exit 1
+    fi
     echo "Attributable CNI verification result: $VERIFY_OUT"
     echo "[PROOFRAIL M3-01 P0-14A / P0-15 / P0-16] ALL KUBERNETES DUAL-STACK CNI & ATTRIBUTABLE POLICY CHECKS PASSED."
 }

@@ -30,6 +30,7 @@ Validates P0-05 and Audit Corrections:
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -38,6 +39,7 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import select, text
+from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from proofrail.core.config import get_settings
@@ -78,7 +80,14 @@ async def cleanup_database() -> AsyncGenerator[None, None]:
     """Ensure engine is disposed, singleton workers are reset, and cursor is cleaned after each test."""
     reset_lease_recovery_worker()
     settings = get_settings()
-    clean_url = f"postgresql+asyncpg://postgres@{settings.database_host}:{settings.database_port}/{settings.database_name}"
+    clean_url = URL.create(
+        "postgresql+asyncpg",
+        username=os.environ.get("POSTGRES_ADMIN_USER", "postgres"),
+        password=os.environ["POSTGRES_ADMIN_PASSWORD"],
+        host=settings.database_host,
+        port=settings.database_port,
+        database=settings.database_name,
+    ).render_as_string(hide_password=False)
     try:
         clean_engine = create_async_engine(clean_url, echo=False)
         async with clean_engine.begin() as clean_conn:

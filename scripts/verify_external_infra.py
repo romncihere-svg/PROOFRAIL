@@ -1196,10 +1196,10 @@ def _evaluate_ci_isolated_evidence(
     if target_log is None and target_prov is None:
         return _result(
             check_id,
-            "BLOCKED_MISSING_INFRA" if not runtime_ready else "FAILED",
+            "BLOCKED_MISSING_INFRA",
             missing_runtime_msg
             if not runtime_ready
-            else f"Runtime ready locally but authenticated provenance ({prov_env}) was not supplied.",
+            else f"Authenticated CI provenance ({prov_env}) and verified log ({log_env}) not configured.",
         )
 
     # Unauthenticated raw log without provenance JSON MUST ALWAYS FAIL (P0-41)

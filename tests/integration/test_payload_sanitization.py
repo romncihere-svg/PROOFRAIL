@@ -70,9 +70,7 @@ def _provision_isolated_migration_db(
     if iso_db_name is None:
         iso_db_name = f"proofrail_iso_mig_{uuid4().hex[:12]}"
     root_dir = Path(__file__).resolve().parent.parent.parent
-    super_url = (
-        f"postgresql://postgres:postgres@{settings.database_host}:{settings.database_port}/postgres"
-    )
+    super_url = f"postgresql://postgres@{settings.database_host}:{settings.database_port}/postgres"
     migrator_url = f"postgresql://{settings.migration_user}:{settings.migration_password}@{settings.database_host}:{settings.database_port}/{iso_db_name}"
     app_url = f"postgresql://{settings.database_user}:{settings.database_password}@{settings.database_host}:{settings.database_port}/{iso_db_name}"
     dispatcher_url = f"postgresql://{settings.dispatcher_database_user}:{settings.dispatcher_database_password}@{settings.database_host}:{settings.database_port}/{iso_db_name}"
@@ -90,7 +88,7 @@ def _provision_isolated_migration_db(
         # Step 2: Bootstrap schema structure and administrative procedures from init-db.sql
         init_sql = (root_dir / "docker" / "postgres" / "init-db.sql").read_text(encoding="utf-8")
         with psycopg.connect(
-            f"postgresql://postgres:postgres@{settings.database_host}:{settings.database_port}/{iso_db_name}",
+            f"postgresql://postgres@{settings.database_host}:{settings.database_port}/{iso_db_name}",
             autocommit=True,
         ) as init_conn:
             init_conn.execute(init_sql)
@@ -1581,9 +1579,7 @@ async def test_12_isolated_migration_db_cleanup_on_provisioning_failure() -> Non
     4. The shared application test database is never modified or downgraded.
     """
     settings = get_settings()
-    super_url = (
-        f"postgresql://postgres:postgres@{settings.database_host}:{settings.database_port}/postgres"
-    )
+    super_url = f"postgresql://postgres@{settings.database_host}:{settings.database_port}/postgres"
 
     # Sub-case 1: Failure during Alembic upgrade (after CREATE DATABASE and init-db.sql)
     test_db_1 = f"proofrail_iso_mig_fail1_{uuid4().hex[:8]}"
