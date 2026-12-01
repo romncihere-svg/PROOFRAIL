@@ -30,6 +30,7 @@ Validates P0-05 and Audit Corrections:
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator
 from unittest.mock import patch
 from uuid import UUID, uuid4
