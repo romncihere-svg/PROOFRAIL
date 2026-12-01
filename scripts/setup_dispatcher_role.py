@@ -38,7 +38,6 @@ async def main() -> None:
                 "NOINHERIT "
                 "NOREPLICATION "
                 "NOBYPASSRLS "
-                "PASSWORD 'temporary-unusable-password';"
             )
             print(f"Created proofrail_dispatcher in {db}")
         else:
