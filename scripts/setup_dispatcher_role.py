@@ -43,7 +43,7 @@ async def main() -> None:
         else:
             print(f"proofrail_dispatcher already exists in {db}")
         password_sql = await conn.fetchval(
-            "SELECT format('ALTER ROLE %I PASSWORD %L', 'proofrail_dispatcher', $1)",
+            "SELECT format('ALTER ROLE %I PASSWORD %L', 'proofrail_dispatcher', $1::text)",
             dispatcher_password,
         )
         await conn.execute(password_sql)
