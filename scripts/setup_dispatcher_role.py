@@ -8,6 +8,11 @@ import asyncpg
 
 async def main() -> None:
     admin_password = os.environ.get("POSTGRES_ADMIN_PASSWORD")
+    dispatcher_password = os.environ.get("DISPATCHER_DATABASE_PASSWORD")
+    if not dispatcher_password:
+        raise RuntimeError(
+            "DISPATCHER_DATABASE_PASSWORD is required; refusing a default dispatcher credential."
+        )
     if not admin_password:
         raise RuntimeError(
             "POSTGRES_ADMIN_PASSWORD is required; refusing passwordless PostgreSQL admin access."
@@ -33,11 +38,16 @@ async def main() -> None:
                 "NOINHERIT "
                 "NOREPLICATION "
                 "NOBYPASSRLS "
-                "PASSWORD 'proofrail_dispatcher_dev_pw';"
+                "PASSWORD 'temporary-unusable-password';"
             )
             print(f"Created proofrail_dispatcher in {db}")
         else:
             print(f"proofrail_dispatcher already exists in {db}")
+        password_sql = await conn.fetchval(
+            "SELECT format('ALTER ROLE %I PASSWORD %L', 'proofrail_dispatcher', $1)",
+            dispatcher_password,
+        )
+        await conn.execute(password_sql)
         await conn.execute(f"GRANT CONNECT ON DATABASE {db} TO proofrail_dispatcher;")
         await conn.close()
 

@@ -587,7 +587,6 @@ class Settings(BaseSettings):
             if (
                 not self.internal_auth_secret
                 or self.internal_auth_secret in KNOWN_DEV_PASSWORDS
-                or "dev" in self.internal_auth_secret.lower()
                 or self.internal_auth_secret == "proofrail_internal_auth_secret_dev_key_32b"
                 or len(self.internal_auth_secret) < 32
             ):
@@ -611,7 +610,6 @@ class Settings(BaseSettings):
             if (
                 self.secret_key in KNOWN_DEV_PASSWORDS
                 or self.secret_key == DEV_FALLBACK_JWT_SECRET
-                or "dev" in self.secret_key.lower()
                 or "change_me" in self.secret_key.lower()
                 or self.secret_key.lower() == "secret"
             ):

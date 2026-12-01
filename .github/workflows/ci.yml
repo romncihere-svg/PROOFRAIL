@@ -60,6 +60,7 @@ jobs:
           DATABASE_NAME: proofrail_test
           POSTGRES_ADMIN_USER: postgres
           POSTGRES_ADMIN_PASSWORD: postgres_ci_password
+          DISPATCHER_DATABASE_PASSWORD: proofrail_dispatcher_ci_password
           PGPASSWORD: postgres_ci_password
           REDIS_URL: redis://127.0.0.1:6379/0
         run: |
@@ -74,6 +75,7 @@ jobs:
           DATABASE_NAME: proofrail_test
           POSTGRES_ADMIN_USER: postgres
           POSTGRES_ADMIN_PASSWORD: postgres_ci_password
+          DISPATCHER_DATABASE_PASSWORD: proofrail_dispatcher_ci_password
           PGPASSWORD: postgres_ci_password
           REDIS_URL: redis://127.0.0.1:6379/0
         run: pytest -v --tb=short
