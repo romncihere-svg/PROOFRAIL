@@ -108,10 +108,10 @@ jobs:
           sudo sysctl -w net.ipv6.conf.all.forwarding=1
       - name: Install kubectl, Kind, and Cilium CLI
         run: |
-          curl -fsSLo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
-          chmod +x /usr/local/bin/kind
-          curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-          chmod +x /usr/local/bin/kubectl
+          sudo curl -fsSLo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
+          sudo chmod +x /usr/local/bin/kind
+          sudo curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+          sudo chmod +x /usr/local/bin/kubectl
           curl -fsSL https://raw.githubusercontent.com/cilium/cilium-cli/main/stable.txt -o cilium-version.txt
           CILIUM_CLI_VERSION="$(cat cilium-version.txt)"
           curl -L --fail --remote-name-all "https://github.com/cilium/cilium-cli/releases/download/${CILIUM_CLI_VERSION}/cilium-linux-amd64.tar.gz"
