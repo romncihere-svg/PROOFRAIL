@@ -76,7 +76,6 @@ spec:
             except:
               - "::/128"          # IPv6 unspecified
               - "::1/128"         # IPv6 loopback
-              - "::ffff:0:0/96"   # IPv4-mapped IPv6 bypass range
               - "64:ff9b::/96"    # NAT64 well-known prefix
               - "64:ff9b:1::/48"  # NAT64 local-use prefix
               - "100::/64"        # Discard-only prefix
