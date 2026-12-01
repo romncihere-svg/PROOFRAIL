@@ -283,7 +283,7 @@ jobs:
 
           digest = hashlib.sha256(source_bytes).hexdigest()
           Path("proofrail-bundles.sha256").write_text(
-              f"{digest}  proofrail_m3_source.zip\\n{digest}  proofrail-m3-final.zip\\n",
+              f"{digest}  proofrail_m3_source.zip\n{digest}  proofrail-m3-final.zip\n",
               encoding="utf-8",
           )
           report = {
@@ -306,7 +306,7 @@ jobs:
               ),
           }
           Path("release-readiness.json").write_text(
-              json.dumps(report, indent=2) + "\\n", encoding="utf-8"
+              json.dumps(report, indent=2) + "\n", encoding="utf-8"
           )
           print(json.dumps(report, indent=2))
           PY
