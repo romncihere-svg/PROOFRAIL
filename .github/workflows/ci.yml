@@ -173,7 +173,7 @@ jobs:
                 imagePullPolicy: Never
                 ports:
                   - containerPort: 8443
-        command: ["python3", "-m", "http.server", "8443", "--bind", "::"]
+                command: ["python3", "-m", "http.server", "8443", "--bind", "::"]
           ---
           apiVersion: v1
           kind: Service
