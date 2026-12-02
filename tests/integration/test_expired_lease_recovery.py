@@ -741,8 +741,8 @@ async def test_16_round_robin_pagination_prevents_discovery_starvation(client: A
     session_factory = get_session_factory()
 
     # 1. Clean up any lingering expired actions and reset discovery cursor to clean slate
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(session_factory, batch_size=1000, discovery_limit=10000)
         if count == 0:
             break
     async with session_factory() as session:
@@ -789,8 +789,8 @@ async def test_16_round_robin_pagination_prevents_discovery_starvation(client: A
     assert sweep_3_tenants == [t_uuids[0], t_uuids[1]]
 
     # Clean up actions created in test_16
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(session_factory, batch_size=1000, discovery_limit=10000)
         if count == 0:
             break
 
