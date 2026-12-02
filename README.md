@@ -317,3 +317,5 @@ All 20 tenant-scoped tables are protected by `ENABLE ROW LEVEL SECURITY` and `FO
 Successful pushes to `main` run the release-bundle job only after the backend, dashboard, Linux network-isolation, and dual-stack Kubernetes/Cilium checks pass. The GitHub Actions artifact `proofrail-verified-release-bundles` contains the source and final ZIPs, SHA-256 checksums, and a machine-readable readiness report (30-day retention).
 
 The bundle job verifies that the source and final archives are byte-identical, includes `.env.example`, and excludes common secrets, caches, and build directories. A successful CI run and clean archive do **not** mean production infrastructure is provisioned or production readiness is achieved; external Vault, independent signers, S3/KMS, OTLP, and production Kubernetes configuration remain separate prerequisites.
+
+To retrieve the generated bundle, open **Actions → PROOFRAIL CI**, select the successful run for `main`, and download the `proofrail-verified-release-bundles` artifact. Verify the ZIPs with `sha256sum -c proofrail-bundles.sha256` after extracting the artifact.
