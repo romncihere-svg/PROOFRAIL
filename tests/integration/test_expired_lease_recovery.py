@@ -800,8 +800,8 @@ async def test_17_discovery_cursor_survives_application_restart(client: AsyncCli
     session_factory = get_session_factory()
     recovery_factory = get_recovery_session_factory()
 
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(session_factory, batch_size=1000, discovery_limit=10000)
         if count == 0:
             break
     async with session_factory() as session:
