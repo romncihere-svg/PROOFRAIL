@@ -494,17 +494,21 @@ run_k8s_cni_verification() {
     local CTRL_POD="pr-p015-control-$$"
     local TARGET_POD="pr-p015-target-$$"
     local TARGET_SVC="pr-p015-target-svc-$$"
-    local EXTERNAL_V4="${PROOFRAIL_K8S_EXTERNAL_V4:-1.1.1.1}"
-    local EXTERNAL_V6="${PROOFRAIL_K8S_EXTERNAL_V6:-2606:4700:4700::1111}"
+    local EXTERNAL_V4="${PROOFRAIL_K8S_EXTERNAL_V4:-198.51.101.1}"
+    local EXTERNAL_V6="${PROOFRAIL_K8S_EXTERNAL_V6:-2606:4700:4700:1::1111}"
     local MONITOR_PIDS=""
 
     cleanup_k8s() {
         set +e
-        for mpid in $MONITOR_PIDS; do
+        for mpid in ${MONITOR_PIDS:-}; do
             kill "$mpid" >/dev/null 2>&1 || true
         done
-        kubectl delete svc -n "$NAMESPACE" "$TARGET_SVC" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-        kubectl delete pod -n "$NAMESPACE" "$CTRL_POD" "$TARGET_POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+        if [[ -n "${TARGET_SVC:-}" ]]; then
+            kubectl delete svc -n "$NAMESPACE" "$TARGET_SVC" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+        fi
+        if [[ -n "${CTRL_POD:-}" || -n "${TARGET_POD:-}" ]]; then
+            kubectl delete pod -n "$NAMESPACE" ${CTRL_POD:+"$CTRL_POD"} ${TARGET_POD:+"$TARGET_POD"} --ignore-not-found --wait=false >/dev/null 2>&1 || true
+        fi
         [[ -n "${TMP_K8S_DIR:-}" && -d "$TMP_K8S_DIR" ]] && rm -rf "$TMP_K8S_DIR"
     }
     trap cleanup_k8s EXIT
@@ -566,6 +570,18 @@ for node in target_nodes:
         if conf_probe.returncode == 0 and conf_probe.stdout.strip():
             parts = [c.strip() for c in conf_probe.stdout.split("__CONF_SEP__") if c.strip()]
             node_conflists[node].extend(parts)
+        # Kind stores host CNI configuration inside its node container. The Cilium
+        # agent image may not expose that hostPath in its own mount namespace, so
+        # read the actual node filesystem when Docker can address the node.
+        if not node_conflists[node]:
+            node_probe = subprocess.run(
+                ["docker", "exec", node, "sh", "-c",
+                 "for f in /etc/cni/net.d/*.conf*; do [ -f \"$f\" ] && cat \"$f\" && printf '\\n__CONF_SEP__\\n'; done"],
+                capture_output=True, text=True, check=False,
+            )
+            if node_probe.returncode == 0 and node_probe.stdout.strip():
+                parts = [c.strip() for c in node_probe.stdout.split("__CONF_SEP__") if c.strip()]
+                node_conflists[node].extend(parts)
         ver_probe = subprocess.run(
             ["kubectl", "exec", "-n", ns, pname, "--", "sh", "-c",
              "if command -v cilium-dbg >/dev/null 2>&1; then cilium-dbg version | head -n 2; "
@@ -747,11 +763,12 @@ PY
 import socket, sys
 e4, e6 = sys.argv[1], sys.argv[2]
 for label, fam, ip in (("External IPv4:443", socket.AF_INET, e4), ("External IPv6:443", socket.AF_INET6, e6)):
+    print(f"Connecting to controlled external {label} target {ip}:443...", flush=True)
     s = socket.socket(fam, socket.SOCK_STREAM)
-    s.settimeout(4)
+    s.settimeout(8)
     s.connect((ip, 443))
     s.close()
-print(f"PASS (Positive Control 3): Authorized proxy reached external HTTPS IPv4 ({e4}:443) and IPv6 ([{e6}]:443).")
+print(f"PASS (Positive Control 3): Authorized proxy reached controlled external HTTPS IPv4 ({e4}:443) and IPv6 ([{e6}]:443).")
 PY
 
     echo "[5/8] Capturing BEFORE-WORKER CNI snapshots & starting timestamped verdict monitor ($CNI_KIND)..."

@@ -1,20 +1,26 @@
 name: PROOFRAIL CI
 
+concurrency:
+  group: proofrail-ci
+  cancel-in-progress: true
+
 on:
-  push:
-    branches: [main]
+  push: {}
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
 
 jobs:
   backend:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16.6-alpine
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres_ci_password
+          POSTGRES_PASSWORD: postgres
           POSTGRES_DB: proofrail_test
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 5
@@ -40,6 +46,7 @@ jobs:
           DATABASE_PORT: "5432"
           DATABASE_NAME: proofrail_test
           REDIS_URL: redis://127.0.0.1:6379/0
+          DISPATCHER_DATABASE_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}-proofrail-dispatcher
         run: |
           python scripts/clean_db_init.py
           python scripts/setup_dispatcher_role.py
@@ -51,6 +58,7 @@ jobs:
           DATABASE_PORT: "5432"
           DATABASE_NAME: proofrail_test
           REDIS_URL: redis://127.0.0.1:6379/0
+          DISPATCHER_DATABASE_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}-proofrail-dispatcher
         run: pytest -v --tb=short
 
   dashboard:
@@ -69,6 +77,7 @@ jobs:
 
   linux-netns-and-docker-isolation:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install iptables, iproute2, and openssl for Linux namespace verification
@@ -79,13 +88,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/netns
-          sudo bash scripts/verify_linux_egress_isolation.sh --mode netns 2>&1 | tee artifacts/netns/netns-verification.log
+          sudo timeout 180s bash scripts/verify_linux_egress_isolation.sh --mode netns 2>&1 | tee artifacts/netns/netns-verification.log
           grep -qE "ALL LINUX KERNEL IPv4 \+ IPv6 ISOLATION CHECKS PASSED" artifacts/netns/netns-verification.log
       - name: Execute Docker internal bridge & dual-stack isolation verification
         run: |
           set -euo pipefail
           mkdir -p artifacts/docker
-          bash scripts/verify_linux_egress_isolation.sh --mode docker 2>&1 | tee artifacts/docker/docker-verification.log
+          timeout 180s bash scripts/verify_linux_egress_isolation.sh --mode docker 2>&1 | tee artifacts/docker/docker-verification.log
           grep -q "Worker reaches proofrail-egress-proxy:8443" artifacts/docker/docker-verification.log
       - name: Upload Linux & Docker firewall verification artifacts
         if: always()
@@ -98,6 +107,7 @@ jobs:
 
   k8s-dual-stack-cilium-isolation:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Enable IPv6 sysctls on runner host
@@ -107,10 +117,10 @@ jobs:
           sudo sysctl -w net.ipv6.conf.all.forwarding=1
       - name: Install kubectl, Kind, and Cilium CLI
         run: |
-          curl -fsSLo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
-          chmod +x /usr/local/bin/kind
-          curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-          chmod +x /usr/local/bin/kubectl
+          sudo curl -fsSLo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
+          sudo chmod +x /usr/local/bin/kind
+          sudo curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+          sudo chmod +x /usr/local/bin/kubectl
           curl -fsSL https://raw.githubusercontent.com/cilium/cilium-cli/main/stable.txt -o cilium-version.txt
           CILIUM_CLI_VERSION="$(cat cilium-version.txt)"
           curl -L --fail --remote-name-all "https://github.com/cilium/cilium-cli/releases/download/${CILIUM_CLI_VERSION}/cilium-linux-amd64.tar.gz"
@@ -133,6 +143,15 @@ jobs:
           EOF
           kind create cluster --name proofrail-ci --config /tmp/kind-dual-cilium.yaml
           kind load docker-image proofrail-ci:local --name proofrail-ci
+          # Provide a controlled dual-stack egress endpoint outside Kubernetes.
+          docker network create --driver bridge \
+            --subnet 198.51.101.0/24 --gateway 198.51.101.254 \
+            --ipv6 --subnet 2606:4700:4700:1::/64 --gateway 2606:4700:4700:1::1 \
+            proofrail-external
+          docker run -d --name proofrail-external-target --network kind -v "$PWD/scripts/ci_external_target.py:/tmp/ci_external_target.py:ro" proofrail-ci:local python3 /tmp/ci_external_target.py
+          docker network connect --ip 198.51.101.1 --ip6 2606:4700:4700:1::1111 proofrail-external proofrail-external-target
+          docker network connect proofrail-external proofrail-ci-control-plane
+          docker network connect proofrail-external proofrail-ci-worker
           cilium install \
             --set ipv6.enabled=true \
             --set ipam.mode=kubernetes \
@@ -172,7 +191,7 @@ jobs:
                 imagePullPolicy: Never
                 ports:
                   - containerPort: 8443
-                command: ["python3", "-c", "import socket, time; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0); s.bind(('::', 8443)); s.listen(16); exec('while True:\n c,_=s.accept(); c.close()')"]
+                command: ["python3", "-m", "http.server", "8443", "--bind", "::"]
           ---
           apiVersion: v1
           kind: Service
@@ -222,3 +241,109 @@ jobs:
           path: |
             artifacts/k8s/
             deploy/k8s/
+      - name: Cleanup controlled external egress target
+        if: always()
+        run: |
+          docker rm -f proofrail-external-target >/dev/null 2>&1 || true
+          docker network rm proofrail-external >/dev/null 2>&1 || true
+
+  package-release-bundles:
+    name: Build verified source and final bundles
+    needs:
+      - backend
+      - dashboard
+      - linux-netns-and-docker-isolation
+      - k8s-dual-stack-cilium-isolation
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build clean source and final ZIPs
+        run: python scripts/package_source.py
+
+      - name: Verify package identity, contents, and produce checksums
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import zipfile
+          from pathlib import Path
+
+          source = Path("proofrail_m3_source.zip")
+          final = Path("proofrail-m3-final.zip")
+          source_bytes = source.read_bytes()
+          final_bytes = final.read_bytes()
+          if source_bytes != final_bytes:
+              raise SystemExit("Source and final ZIPs are not byte-identical.")
+
+          forbidden_parts = {
+              ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+              ".ruff_cache", ".git", "node_modules", "dist"
+          }
+          forbidden_names = {".env", ".env.local", ".env.production"}
+          with zipfile.ZipFile(source) as archive:
+              bad = []
+              for name in archive.namelist():
+                  parts = set(Path(name).parts)
+                  if parts & forbidden_parts or Path(name).name in forbidden_names:
+                      bad.append(name)
+              if bad:
+                  raise SystemExit("Forbidden archive entries: " + ", ".join(bad[:20]))
+              if ".env.example" not in archive.namelist():
+                  raise SystemExit(".env.example missing from source bundle.")
+
+          digest = hashlib.sha256(source_bytes).hexdigest()
+          Path("proofrail-bundles.sha256").write_text(
+              f"{digest}  proofrail_m3_source.zip\n{digest}  proofrail-m3-final.zip\n",
+              encoding="utf-8",
+          )
+          report = {
+              "repository": "${{ github.repository }}",
+              "commit": "${{ github.sha }}",
+              "workflow_run_id": "${{ github.run_id }}",
+              "source_final_identical": True,
+              "archive_entries": len(zipfile.ZipFile(source).namelist()),
+              "size_bytes": len(source_bytes),
+              "sha256": digest,
+              "required_ci_jobs": [
+                  "backend", "dashboard",
+                  "linux-netns-and-docker-isolation",
+                  "k8s-dual-stack-cilium-isolation"
+              ],
+              "production_ready": False,
+              "production_readiness_note": (
+                  "CI success and clean packaging do not provision external Vault, "
+                  "independent signers, S3/KMS, OTLP, or a production Kubernetes cluster."
+              ),
+          }
+          Path("release-readiness.json").write_text(
+              json.dumps(report, indent=2) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(report, indent=2))
+          PY
+
+      - name: Upload source, final, checksums, and readiness report
+        uses: actions/upload-artifact@v4
+        with:
+          name: proofrail-verified-release-bundles
+          path: |
+            proofrail_m3_source.zip
+            proofrail-m3-final.zip
+            proofrail-bundles.sha256
+            release-readiness.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

@@ -78,7 +78,7 @@ async def cleanup_database() -> AsyncGenerator[None, None]:
     """Ensure engine is disposed, singleton workers are reset, and cursor is cleaned after each test."""
     reset_lease_recovery_worker()
     settings = get_settings()
-    clean_url = f"postgresql+asyncpg://postgres@{settings.database_host}:{settings.database_port}/{settings.database_name}"
+    clean_url = f"postgresql+asyncpg://postgres:postgres@{settings.database_host}:{settings.database_port}/{settings.database_name}"
     try:
         clean_engine = create_async_engine(clean_url, echo=False)
         async with clean_engine.begin() as clean_conn:
@@ -741,8 +741,10 @@ async def test_16_round_robin_pagination_prevents_discovery_starvation(client: A
     session_factory = get_session_factory()
 
     # 1. Clean up any lingering expired actions and reset discovery cursor to clean slate
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(
+            session_factory, batch_size=1000, discovery_limit=10000
+        )
         if count == 0:
             break
     async with session_factory() as session:
@@ -789,8 +791,10 @@ async def test_16_round_robin_pagination_prevents_discovery_starvation(client: A
     assert sweep_3_tenants == [t_uuids[0], t_uuids[1]]
 
     # Clean up actions created in test_16
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(
+            session_factory, batch_size=1000, discovery_limit=10000
+        )
         if count == 0:
             break
 
@@ -800,8 +804,10 @@ async def test_17_discovery_cursor_survives_application_restart(client: AsyncCli
     session_factory = get_session_factory()
     recovery_factory = get_recovery_session_factory()
 
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(
+            session_factory, batch_size=1000, discovery_limit=10000
+        )
         if count == 0:
             break
     async with session_factory() as session:
@@ -865,8 +871,10 @@ async def test_18_concurrent_instances_coordinate_cursor_advancement_safely(
     recovery_factory = get_recovery_session_factory()
 
     # Clean up any lingering expired actions from prior tests
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(
+            session_factory, batch_size=1000, discovery_limit=10000
+        )
         if count == 0:
             break
 
@@ -904,8 +912,10 @@ async def test_18_concurrent_instances_coordinate_cursor_advancement_safely(
         assert token == 2
 
     # Clean up actions created in test_18
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(
+            session_factory, batch_size=1000, discovery_limit=10000
+        )
         if count == 0:
             break
 

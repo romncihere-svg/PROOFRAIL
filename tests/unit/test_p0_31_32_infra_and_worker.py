@@ -72,7 +72,11 @@ async def test_p0_32_temporal_health_check_fails_closed_when_unreachable() -> No
     assert err
 
 
-def test_p0_35_external_infra_verifier_never_fabricates_unprovisioned_services() -> None:
+def test_p0_35_external_infra_verifier_never_fabricates_unprovisioned_services(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Model a runner without external infrastructure; local CLI availability is not provisioning.
+    monkeypatch.setattr("scripts.verify_external_infra.shutil.which", lambda _name: None)
     settings = Settings(environment="testing")
     report: dict[str, Any] = evaluate_external_infrastructure(settings)
     assert report["all_external_verified"] is False

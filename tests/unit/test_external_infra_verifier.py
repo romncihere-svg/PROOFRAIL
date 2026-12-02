@@ -1124,6 +1124,9 @@ def test_p0_42_aws_benchmarks_authenticate_repo_workflow_run_and_downloaded_arti
 def test_cli_strict_exits_nonzero_on_blocked_or_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # This test models absent external evidence infrastructure, even on CI runners
+    # that happen to have Docker, kubectl, or Linux networking tools installed.
+    monkeypatch.setattr("scripts.verify_external_infra.shutil.which", lambda _name: None)
     out_file = tmp_path / "infra.json"
     for key in (
         "CREDENTIAL_AUTHORITY_URL",
