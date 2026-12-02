@@ -1,11 +1,12 @@
 name: PROOFRAIL CI
 
 concurrency:
-  group: proofrail-ci-${{ github.workflow }}-${{ github.ref }}
+  group: proofrail-ci
   cancel-in-progress: true
 
 on:
-  push: {}
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
