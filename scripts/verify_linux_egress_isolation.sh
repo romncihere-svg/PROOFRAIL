@@ -489,14 +489,15 @@ run_k8s_cni_verification() {
         exit 1
     }
 
-    local TMP_K8S_DIR
+    # These variables are intentionally function-global: the EXIT trap runs
+    # after this function returns, when Bash would otherwise discard locals.
     TMP_K8S_DIR="$(mktemp -d)"
-    local CTRL_POD="pr-p015-control-$$"
-    local TARGET_POD="pr-p015-target-$$"
-    local TARGET_SVC="pr-p015-target-svc-$$"
-    local EXTERNAL_V4="${PROOFRAIL_K8S_EXTERNAL_V4:-198.51.101.1}"
-    local EXTERNAL_V6="${PROOFRAIL_K8S_EXTERNAL_V6:-2606:4700:4700:1::1111}"
-    local MONITOR_PIDS=""
+    CTRL_POD="pr-p015-control-$"
+    TARGET_POD="pr-p015-target-$"
+    TARGET_SVC="pr-p015-target-svc-$"
+    EXTERNAL_V4="${PROOFRAIL_K8S_EXTERNAL_V4:-198.51.101.1}"
+    EXTERNAL_V6="${PROOFRAIL_K8S_EXTERNAL_V6:-2606:4700:4700:1::1111}"
+    MONITOR_PIDS=""
 
     cleanup_k8s() {
         set +e
