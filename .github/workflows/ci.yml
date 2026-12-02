@@ -1,15 +1,10 @@
 name: PROOFRAIL CI
 
-concurrency:
-  group: proofrail-ci
-  cancel-in-progress: true
-
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 jobs:
