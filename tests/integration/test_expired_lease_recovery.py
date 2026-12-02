@@ -865,8 +865,8 @@ async def test_18_concurrent_instances_coordinate_cursor_advancement_safely(
     recovery_factory = get_recovery_session_factory()
 
     # Clean up any lingering expired actions from prior tests
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(session_factory, batch_size=1000, discovery_limit=10000)
         if count == 0:
             break
 
@@ -904,8 +904,8 @@ async def test_18_concurrent_instances_coordinate_cursor_advancement_safely(
         assert token == 2
 
     # Clean up actions created in test_18
-    for _ in range(5):
-        count = await run_lease_recovery_sweep(session_factory, batch_size=100, discovery_limit=500)
+    for _ in range(25):
+        count = await run_lease_recovery_sweep(session_factory, batch_size=1000, discovery_limit=10000)
         if count == 0:
             break
 
