@@ -500,7 +500,7 @@ run_k8s_cni_verification() {
 
     cleanup_k8s() {
         set +e
-        for mpid in $MONITOR_PIDS; do
+        for mpid in ${MONITOR_PIDS:-}; do
             kill "$mpid" >/dev/null 2>&1 || true
         done
         kubectl delete svc -n "$NAMESPACE" "$TARGET_SVC" --ignore-not-found --wait=false >/dev/null 2>&1 || true
