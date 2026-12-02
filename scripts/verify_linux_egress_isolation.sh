@@ -566,6 +566,18 @@ for node in target_nodes:
         if conf_probe.returncode == 0 and conf_probe.stdout.strip():
             parts = [c.strip() for c in conf_probe.stdout.split("__CONF_SEP__") if c.strip()]
             node_conflists[node].extend(parts)
+        # Kind stores host CNI configuration inside its node container. The Cilium
+        # agent image may not expose that hostPath in its own mount namespace, so
+        # read the actual node filesystem when Docker can address the node.
+        if not node_conflists[node]:
+            node_probe = subprocess.run(
+                ["docker", "exec", node, "sh", "-c",
+                 "for f in /etc/cni/net.d/*.conf*; do [ -f \"$f\" ] && cat \"$f\" && printf '\\n__CONF_SEP__\\n'; done"],
+                capture_output=True, text=True, check=False,
+            )
+            if node_probe.returncode == 0 and node_probe.stdout.strip():
+                parts = [c.strip() for c in node_probe.stdout.split("__CONF_SEP__") if c.strip()]
+                node_conflists[node].extend(parts)
         ver_probe = subprocess.run(
             ["kubectl", "exec", "-n", ns, pname, "--", "sh", "-c",
              "if command -v cilium-dbg >/dev/null 2>&1; then cilium-dbg version | head -n 2; "
