@@ -8,9 +8,14 @@ import asyncpg
 
 
 async def main() -> None:
-    password = os.environ.get("DISPATCHER_DATABASE_PASSWORD", "proofrail_dispatcher_dev_pw")
+    password = os.environ.get(
+        "DISPATCHER_DATABASE_PASSWORD", "proofrail_dispatcher_dev_pw"
+    )
     if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", password):
-        raise ValueError("DISPATCHER_DATABASE_PASSWORD must be a 20-128 character alphanumeric test credential.")
+        raise ValueError(
+            "DISPATCHER_DATABASE_PASSWORD must be a 20-128 character "
+            "alphanumeric test credential."
+        )
     for db in ["proofrail", "proofrail_test"]:
         conn = await asyncpg.connect(f"postgresql://postgres:postgres@localhost:5432/{db}")
         exists = await conn.fetchval(
