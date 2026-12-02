@@ -52,6 +52,8 @@ jobs:
           DATABASE_PORT: "5432"
           DATABASE_NAME: proofrail_test
           REDIS_URL: redis://127.0.0.1:6379/0
+        env:
+          DISPATCHER_DATABASE_PASSWORD: proofrail_dispatcher_dev_pw
         run: pytest -v --tb=short
 
   dashboard:
