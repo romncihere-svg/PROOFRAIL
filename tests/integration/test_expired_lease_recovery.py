@@ -78,7 +78,7 @@ async def cleanup_database() -> AsyncGenerator[None, None]:
     """Ensure engine is disposed, singleton workers are reset, and cursor is cleaned after each test."""
     reset_lease_recovery_worker()
     settings = get_settings()
-    clean_url = f"postgresql+asyncpg://postgres@{settings.database_host}:{settings.database_port}/{settings.database_name}"
+    clean_url = f"postgresql+asyncpg://postgres:postgres@{settings.database_host}:{settings.database_port}/{settings.database_name}"
     try:
         clean_engine = create_async_engine(clean_url, echo=False)
         async with clean_engine.begin() as clean_conn:
