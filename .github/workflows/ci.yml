@@ -41,6 +41,7 @@ jobs:
           DATABASE_PORT: "5432"
           DATABASE_NAME: proofrail_test
           REDIS_URL: redis://127.0.0.1:6379/0
+          DISPATCHER_DATABASE_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}-proofrail-dispatcher
         run: |
           python scripts/clean_db_init.py
           python scripts/setup_dispatcher_role.py
@@ -52,7 +53,7 @@ jobs:
           DATABASE_PORT: "5432"
           DATABASE_NAME: proofrail_test
           REDIS_URL: redis://127.0.0.1:6379/0
-          DISPATCHER_DATABASE_PASSWORD: proofrail_dispatcher_dev_pw
+          DISPATCHER_DATABASE_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}-proofrail-dispatcher
         run: pytest -v --tb=short
 
   dashboard:
