@@ -6,7 +6,7 @@ import asyncpg
 
 async def main() -> None:
     for db in ["proofrail", "proofrail_test"]:
-        conn = await asyncpg.connect(f"postgresql://postgres@localhost:5432/{db}")
+        conn = await asyncpg.connect(f"postgresql://postgres:postgres@localhost:5432/{db}")
         exists = await conn.fetchval(
             "SELECT 1 FROM pg_roles WHERE rolname = 'proofrail_dispatcher'"
         )
