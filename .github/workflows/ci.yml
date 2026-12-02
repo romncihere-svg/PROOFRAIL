@@ -173,7 +173,7 @@ jobs:
                 imagePullPolicy: Never
                 ports:
                   - containerPort: 8443
-                command: ["python3", "-c", "import socket, time; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0); s.bind(('::', 8443)); s.listen(16); exec('while True:\n c,_=s.accept(); c.close()')"]
+        command: ["python3", "-m", "http.server", "8443", "--bind", "::"]
           ---
           apiVersion: v1
           kind: Service
