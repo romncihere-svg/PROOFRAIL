@@ -26,7 +26,7 @@ async def main() -> None:
                 "NOINHERIT "
                 "NOREPLICATION "
                 "NOBYPASSRLS "
-                "PASSWORD '{password}';"
+                f"PASSWORD '{password}';"
             )
             print(f"Created proofrail_dispatcher in {db}")
         else:
@@ -34,7 +34,7 @@ async def main() -> None:
         # The role may have been created by migrations with a different bootstrap
         # password. Keep the dedicated CI/dev credential deterministic.
         await conn.execute(
-            "ALTER ROLE proofrail_dispatcher WITH LOGIN PASSWORD '{password}';"
+            f"ALTER ROLE proofrail_dispatcher WITH LOGIN PASSWORD '{password}';"
         )
         await conn.execute(f"GRANT CONNECT ON DATABASE {db} TO proofrail_dispatcher;")
         await conn.close()
