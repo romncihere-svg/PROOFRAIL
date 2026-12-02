@@ -25,6 +25,11 @@ async def main() -> None:
             print(f"Created proofrail_dispatcher in {db}")
         else:
             print(f"proofrail_dispatcher already exists in {db}")
+        # The role may have been created by migrations with a different bootstrap
+        # password. Keep the dedicated CI/dev credential deterministic.
+        await conn.execute(
+            "ALTER ROLE proofrail_dispatcher WITH LOGIN PASSWORD 'proofrail_dispatcher_dev_pw';"
+        )
         await conn.execute(f"GRANT CONNECT ON DATABASE {db} TO proofrail_dispatcher;")
         await conn.close()
 
