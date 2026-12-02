@@ -495,7 +495,7 @@ run_k8s_cni_verification() {
     CTRL_POD="pr-p015-control-$"
     TARGET_POD="pr-p015-target-$"
     TARGET_SVC="pr-p015-target-svc-$"
-    EXTERNAL_V4="${PROOFRAIL_K8S_EXTERNAL_V4:-198.51.101.1}"
+    EXTERNAL_V4="${PROOFRAIL_K8S_EXTERNAL_V4:-1.1.1.1}"
     EXTERNAL_V6="${PROOFRAIL_K8S_EXTERNAL_V6:-2606:4700:4700:1::1111}"
     MONITOR_PIDS=""
 
