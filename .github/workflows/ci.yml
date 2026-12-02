@@ -5,7 +5,8 @@ concurrency:
   cancel-in-progress: true
 
 on:
-  push: {}
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, edited]
