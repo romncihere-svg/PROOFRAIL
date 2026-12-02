@@ -147,26 +147,7 @@ jobs:
             --subnet 198.51.101.0/24 --gateway 198.51.101.254 \
             --ipv6 --subnet 2606:4700:4700:1::/64 --gateway 2606:4700:4700:1::1 \
             proofrail-external
-          docker run -d --name proofrail-external-target --network kind proofrail-ci:local python3 -c '
-          import socket, threading
-          def serve(family, address):
-              server = socket.socket(family, socket.SOCK_STREAM)
-              server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-              if family == socket.AF_INET6:
-                  server.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-              server.bind(address)
-              server.listen(32)
-              while True:
-                  conn, _ = server.accept()
-                  try:
-                      conn.recv(1024)
-                      conn.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\nok")
-                  finally:
-                      conn.close()
-          threading.Thread(target=serve, args=(socket.AF_INET, ("0.0.0.0", 443)), daemon=True).start()
-          threading.Thread(target=serve, args=(socket.AF_INET6, ("::", 443)), daemon=True).start()
-          threading.Event().wait()
-          '
+          docker run -d --name proofrail-external-target --network kind -v "$PWD/scripts/ci_external_target.py:/tmp/ci_external_target.py:ro" proofrail-ci:local python3 /tmp/ci_external_target.py
           docker network connect --ip 198.51.101.1 --ip6 2606:4700:4700:1::1111 proofrail-external proofrail-external-target
           docker network connect proofrail-external proofrail-ci-control-plane
           docker network connect proofrail-external proofrail-ci-worker
