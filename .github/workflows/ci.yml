@@ -9,6 +9,7 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16.6-alpine
