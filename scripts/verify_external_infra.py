@@ -56,7 +56,7 @@ from scripts.aws_benchmark_provenance import (  # noqa: E402
     verify_detached_provenance_signature,
 )
 
-DEFAULT_GITHUB_REPOSITORY = "proofrail-org/proofrail"
+DEFAULT_GITHUB_REPOSITORY = "romncihere-svg/PROOFRAIL"
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 CI_WORKFLOW_NAME = "PROOFRAIL CI"
 AWS_WORKFLOW_PATH = ".github/workflows/aws-benchmarks.yml"

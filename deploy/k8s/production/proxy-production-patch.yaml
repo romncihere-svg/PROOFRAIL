@@ -1,0 +1,86 @@
+- op: replace
+  path: /spec/template/spec/containers/0/env
+  value:
+    - name: ENVIRONMENT
+      value: production
+    - name: PYTHONDONTWRITEBYTECODE
+      value: "1"
+    - name: CREDENTIAL_AUTHORITY_BACKEND
+      value: vault_http
+- op: add
+  path: /spec/template/spec/automountServiceAccountToken
+  value: false
+- op: add
+  path: /spec/template/spec/terminationGracePeriodSeconds
+  value: 45
+- op: add
+  path: /spec/template/spec/securityContext/fsGroup
+  value: 10001
+- op: add
+  path: /spec/template/spec/securityContext/fsGroupChangePolicy
+  value: OnRootMismatch
+- op: add
+  path: /spec/template/spec/securityContext/seccompProfile
+  value:
+    type: RuntimeDefault
+- op: add
+  path: /spec/template/spec/containers/0/securityContext
+  value:
+    runAsNonRoot: true
+    runAsUser: 10001
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+- op: add
+  path: /spec/template/spec/containers/0/startupProbe
+  value:
+    httpGet:
+      path: /livez
+      port: 8443
+      scheme: HTTPS
+    periodSeconds: 5
+    failureThreshold: 24
+    timeoutSeconds: 2
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    name: tmp
+    mountPath: /tmp
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: tmp
+    emptyDir:
+      sizeLimit: 128Mi
+- op: add
+  path: /spec/template/spec/topologySpreadConstraints
+  value:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app: proofrail-egress-proxy
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app: proofrail-egress-proxy
+- op: add
+  path: /spec/template/spec/containers/0/resources
+  value:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+- op: add
+  path: /spec/template/spec/containers/0/imagePullPolicy
+  value: IfNotPresent
+- op: add
+  path: /spec/template/spec/imagePullSecrets
+  value:
+    - name: proofrail-ghcr-pull

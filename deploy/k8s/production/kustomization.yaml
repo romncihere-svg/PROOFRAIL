@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: proofrail
+resources:
+  - proofrail-deployments.yaml
+  - network-policy-proxy.yaml
+  - proxy-tls-certificate.yaml
+  - external-secrets.yaml
+  - autoscaling.yaml
+  - cilium-managed-dependencies.yaml
+patches:
+  - path: namespace-security-patch.yaml
+  - path: api-production-patch.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: proofrail-api
+  - path: proxy-production-patch.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: proofrail-egress-proxy
+  - path: worker-production-patch.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: proofrail-worker

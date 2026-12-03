@@ -1,0 +1,27 @@
+# Declarative TLS Certificate specification for PROOFRAIL Controlled Egress Proxy (P0-36).
+# Provisioned dynamically by cert-manager (or externally via `kubectl create secret tls`) into
+# `proofrail-egress-proxy-tls` so zero private keys or certificates are ever committed to Git.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: proofrail-egress-proxy-tls
+  namespace: proofrail
+  labels:
+    app: proofrail-egress-proxy
+spec:
+  secretName: proofrail-egress-proxy-tls
+  duration: 2160h # 90 days
+  renewBefore: 360h # Auto-rotate 15 days before expiry
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - server auth
+  dnsNames:
+    - proofrail-egress-proxy
+    - proofrail-egress-proxy.proofrail.svc
+    - proofrail-egress-proxy.proofrail.svc.cluster.local
+  issuerRef:
+    name: proofrail-internal-ca
+    kind: ClusterIssuer

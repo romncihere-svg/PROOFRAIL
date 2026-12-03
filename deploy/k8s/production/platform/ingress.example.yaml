@@ -1,0 +1,33 @@
+# Copy this file, replace every placeholder, and apply it after installing AWS Load Balancer Controller.
+# Do not apply this example unchanged.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: proofrail-api
+  namespace: proofrail
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: REPLACE_WITH_ACM_CERTIFICATE_ARN
+    alb.ingress.kubernetes.io/wafv2-acl-arn: REPLACE_WITH_WAFV2_ACL_ARN
+    alb.ingress.kubernetes.io/healthcheck-protocol: HTTP
+    alb.ingress.kubernetes.io/healthcheck-path: /readyz
+    alb.ingress.kubernetes.io/backend-protocol: HTTP
+spec:
+  ingressClassName: alb
+  rules:
+    - host: REPLACE_WITH_PUBLIC_API_FQDN
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: proofrail-api
+                port:
+                  number: 8000
+  tls:
+    - hosts:
+        - REPLACE_WITH_PUBLIC_API_FQDN

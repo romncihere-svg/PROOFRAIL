@@ -14,6 +14,7 @@ from proofrail.core.logging import get_logger
 from proofrail.evidence.chain import get_active_evidence_committer
 from proofrail.infrastructure.database.session import check_database_health
 from proofrail.infrastructure.redis.client import check_redis_health
+from proofrail.orchestration.temporal import connect_temporal_client
 
 logger = get_logger(__name__)
 
@@ -50,10 +51,13 @@ async def check_temporal_health(
 ) -> tuple[bool, str | None]:
     """Verify live Temporal frontend connectivity and configured namespace accessibility."""
     try:
-        from temporalio.client import Client
-
+        settings = get_settings()
         await asyncio.wait_for(
-            Client.connect(temporal_host, namespace=temporal_namespace),
+            connect_temporal_client(
+                settings,
+                temporal_host=temporal_host,
+                temporal_namespace=temporal_namespace,
+            ),
             timeout=timeout_seconds,
         )
         return True, None

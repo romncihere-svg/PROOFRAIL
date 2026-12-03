@@ -1,0 +1,182 @@
+# Managed dependency egress policy for the production profile.
+# Requires Cilium FQDN policy enforcement. DNS is observable/allowed, but connections
+# are allowed only to the provider/service DNS suffixes below and the named in-cluster proxy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: proofrail-api-managed-egress
+  namespace: proofrail
+spec:
+  endpointSelector:
+    matchLabels:
+      app: proofrail-api
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: proofrail
+            k8s:app: proofrail-egress-proxy
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.rds.amazonaws.com"
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.cache.amazonaws.com"
+      toPorts:
+        - ports:
+            - port: "6379"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.tmprl.cloud"
+      toPorts:
+        - ports:
+            - port: "7233"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.internal"
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "6379"
+              protocol: TCP
+            - port: "7233"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+            - port: "8200"
+              protocol: TCP
+            - port: "4317"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.s3.*.amazonaws.com"
+        - matchPattern: "s3.*.amazonaws.com"
+        - matchPattern: "kms.*.amazonaws.com"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: proofrail-worker-managed-egress
+  namespace: proofrail
+spec:
+  endpointSelector:
+    matchLabels:
+      app: proofrail-worker
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: proofrail
+            k8s:app: proofrail-egress-proxy
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.rds.amazonaws.com"
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.cache.amazonaws.com"
+      toPorts:
+        - ports:
+            - port: "6379"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.tmprl.cloud"
+      toPorts:
+        - ports:
+            - port: "7233"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.internal"
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "6379"
+              protocol: TCP
+            - port: "7233"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+            - port: "8200"
+              protocol: TCP
+            - port: "4317"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.s3.*.amazonaws.com"
+        - matchPattern: "s3.*.amazonaws.com"
+        - matchPattern: "kms.*.amazonaws.com"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: proofrail-proxy-managed-database-egress
+  namespace: proofrail
+spec:
+  endpointSelector:
+    matchLabels:
+      app: proofrail-egress-proxy
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchPattern: "**.rds.amazonaws.com"
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "**.internal"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "8200"
+              protocol: TCP

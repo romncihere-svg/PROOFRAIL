@@ -269,7 +269,7 @@ def test_p0_43_verifier_rejects_runner_metadata_hardcoded_claims_mismatches_and_
 ) -> None:
     priv, pub_pem = _ed25519_keypair()
     trusted = {"aws-kms-v1": pub_pem}
-    repo = "proofrail-org/proofrail"
+    repo = "romncihere-svg/PROOFRAIL"
     ci_run_id = "2233445566"
     artifact_id = "77889900"
     start_dt = datetime.now(UTC) - timedelta(minutes=3)
@@ -608,7 +608,7 @@ def test_p0_44_workflow_layout_upload_artifact_roundtrip_and_member_rejections(
     """Simulate exact actions/upload-artifact@v4 common-ancestor stripping + build_detached_provenance + verifier checks."""
     priv, pub_pem = _ed25519_keypair()
     trusted = {"aws-kms-v1": pub_pem}
-    repo = "proofrail-org/proofrail"
+    repo = "romncihere-svg/PROOFRAIL"
     ci_run_id = "9988776655"
     artifact_id = "44556677"
     start_dt = datetime.now(UTC) - timedelta(minutes=3)
@@ -969,14 +969,14 @@ def test_p0_45_target_os_from_ec2_ami_or_ssm_and_unknown_fallback(tmp_path: Path
             )
         )
         manifest, sig = build_detached_provenance(
-            repository="proofrail-org/proofrail",
+            repository="romncihere-svg/PROOFRAIL",
             workflow=".github/workflows/aws-benchmarks.yml",
             event="workflow_dispatch",
             job_name="aws-c6i-aurora-benchmarks",
             ci_run_id="5544332211",
             artifact_id="11223344",
             artifact_name="aws-c6i-benchmark-results",
-            artifact_url="https://github.com/proofrail-org/proofrail/actions/runs/5544332211/artifacts/11223344",
+            artifact_url="https://github.com/romncihere-svg/PROOFRAIL/actions/runs/5544332211/artifacts/11223344",
             artifact_zip_sha256=hashlib.sha256(z.read_bytes()).hexdigest(),
             csv_path=c,
             metadata_path=m,
@@ -1199,14 +1199,14 @@ def test_p0_46_enforce_c6i_benchmark_identity(tmp_path: Path) -> None:
         )
     )
     manifest, sig = build_detached_provenance(
-        repository="proofrail-org/proofrail",
+        repository="romncihere-svg/PROOFRAIL",
         workflow=".github/workflows/aws-benchmarks.yml",
         event="workflow_dispatch",
         job_name="aws-c6i-aurora-benchmarks",
         ci_run_id="101010",
         artifact_id="202020",
         artifact_name="aws-c6i-benchmark-results",
-        artifact_url="https://github.com/proofrail-org/proofrail/actions/runs/101010/artifacts/202020",
+        artifact_url="https://github.com/romncihere-svg/PROOFRAIL/actions/runs/101010/artifacts/202020",
         artifact_zip_sha256=hashlib.sha256(z.read_bytes()).hexdigest(),
         csv_path=c,
         metadata_path=m,
@@ -1261,14 +1261,14 @@ def test_p0_46_enforce_c6i_benchmark_identity(tmp_path: Path) -> None:
         )
     )
     manifest2, sig2 = build_detached_provenance(
-        repository="proofrail-org/proofrail",
+        repository="romncihere-svg/PROOFRAIL",
         workflow=".github/workflows/aws-benchmarks.yml",
         event="workflow_dispatch",
         job_name="aws-c6i-aurora-benchmarks",
         ci_run_id="101010",
         artifact_id="202020",
         artifact_name="aws-c6i-benchmark-results",
-        artifact_url="https://github.com/proofrail-org/proofrail/actions/runs/101010/artifacts/202020",
+        artifact_url="https://github.com/romncihere-svg/PROOFRAIL/actions/runs/101010/artifacts/202020",
         artifact_zip_sha256=hashlib.sha256(z2.read_bytes()).hexdigest(),
         csv_path=c,
         metadata_path=m,
@@ -1632,14 +1632,14 @@ def test_p0_48_ssm_inventory_requires_online_ping_and_fresh_timestamp(tmp_path: 
             )
         )
         manifest, sig = build_detached_provenance(
-            repository="proofrail-org/proofrail",
+            repository="romncihere-svg/PROOFRAIL",
             workflow=".github/workflows/aws-benchmarks.yml",
             event="workflow_dispatch",
             job_name="aws-c6i-aurora-benchmarks",
             ci_run_id="484848",
             artifact_id="998877",
             artifact_name="aws-c6i-benchmark-results",
-            artifact_url="https://github.com/proofrail-org/proofrail/actions/runs/484848/artifacts/998877",
+            artifact_url="https://github.com/romncihere-svg/PROOFRAIL/actions/runs/484848/artifacts/998877",
             artifact_zip_sha256=hashlib.sha256(z.read_bytes()).hexdigest(),
             csv_path=c,
             metadata_path=m,

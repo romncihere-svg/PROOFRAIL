@@ -78,6 +78,11 @@ jobs:
           python scripts/stamp_k8s_image_digest.py --verify-only --manifest deploy/k8s/proofrail-deployments.yaml
           pytest tests/unit/test_k8s_manifest_consistency.py -v
           cp deploy/k8s/*.yaml artifacts/release/
+          cp -R deploy/k8s/production artifacts/release/production
+          cp artifacts/release/proofrail-deployments.yaml artifacts/release/production/proofrail-deployments.yaml
+          cp artifacts/release/network-policy-proxy.yaml artifacts/release/production/network-policy-proxy.yaml
+          cp artifacts/release/proxy-tls-certificate.yaml artifacts/release/production/proxy-tls-certificate.yaml
+          python scripts/production_preflight.py --manifest-dir artifacts/release
           cp trivy-results.sarif artifacts/release/
 
       - name: Attest build provenance
@@ -111,6 +116,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyyaml pytest
 
+      - name: Install kubectl for Kustomize rendering
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.31.0
+
       - name: Download stamped release manifests
         uses: actions/download-artifact@v4
         with:
@@ -124,6 +134,10 @@ jobs:
           grep -q "mountPath: /etc/proofrail/tls" deploy/k8s/proofrail-deployments.yaml
           grep -q "secretName: proofrail-egress-proxy-tls" deploy/k8s/proofrail-deployments.yaml
           pytest tests/unit/test_k8s_manifest_consistency.py -v
+          python scripts/production_preflight.py --manifest-dir downloaded-release
+          kubectl kustomize downloaded-release/production > /tmp/proofrail-production-rendered.yaml
+          grep -q 'kind: ExternalSecret' /tmp/proofrail-production-rendered.yaml
+          grep -q 'pod-security.kubernetes.io/enforce: restricted' /tmp/proofrail-production-rendered.yaml
           if command -v kubectl >/dev/null 2>&1 && kubectl config current-context >/dev/null 2>&1; then
             python scripts/deployment_preflight.py --namespace proofrail
           fi

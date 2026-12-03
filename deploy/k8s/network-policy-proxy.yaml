@@ -15,9 +15,12 @@ spec:
     - Ingress
     - Egress
 
-  # Permitted Ingress: Workers connecting to proxy dispatch port 8443
+  # Permitted Ingress: API and workers connecting to proxy dispatch port 8443
   ingress:
     - from:
+        - podSelector:
+            matchLabels:
+              app: proofrail-api
         - podSelector:
             matchLabels:
               app: proofrail-worker

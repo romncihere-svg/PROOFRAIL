@@ -6,7 +6,6 @@ import asyncio
 import json
 from dataclasses import dataclass
 
-from temporalio.client import Client
 from temporalio.worker import Worker
 
 from proofrail.core.config import get_settings
@@ -14,6 +13,7 @@ from proofrail.core.logging import get_logger
 from proofrail.infrastructure.database.session import check_database_health
 from proofrail.infrastructure.redis.client import check_redis_health
 from proofrail.orchestration.activities import ActionActivities
+from proofrail.orchestration.temporal import connect_temporal_client
 from proofrail.orchestration.workflows import ActionExecutionWorkflow, RecoveryWorkflow
 
 logger = get_logger(__name__)
@@ -105,10 +105,7 @@ async def run_worker() -> None:
             settings.temporal_task_queue,
         )
         try:
-            client = await Client.connect(
-                settings.temporal_host,
-                namespace=settings.temporal_namespace,
-            )
+            client = await connect_temporal_client(settings)
             state.temporal_connected = True
         except Exception as err:
             state.last_error = str(err)
