@@ -9,8 +9,8 @@ multi-zone services (or Temporal Cloud), not single-replica in-cluster demo Depl
 Install and configure these before applying the overlay:
 
 1. Kubernetes cluster with at least three schedulable worker nodes across at least two
-   availability zones, Cilium with FQDN policy support, metrics-server, and an ingress
-   controller / cloud load balancer with TLS for the API Service.
+   availability zones, Cilium with FQDN policy support, metrics-server, AWS Load Balancer
+   Controller, an internet-facing ALB, AWS WAF, DNS, and an ACM certificate for the API.
 2. External Secrets Operator and a Ready `ClusterSecretStore` named
    `proofrail-production`. Its workload identity must have read-only access to exactly
    the production secret object below.
