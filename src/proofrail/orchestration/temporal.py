@@ -14,7 +14,9 @@ def build_temporal_connect_options(settings: Settings) -> dict[str, Any]:
     """Build verified TLS and optional authentication arguments for Client.connect."""
     if not settings.temporal_tls_enabled:
         if settings.environment in ("staging", "production") and settings.temporal_enabled:
-            raise RuntimeError("Temporal TLS is mandatory when Temporal is enabled in staging/production.")
+            raise RuntimeError(
+                "Temporal TLS is mandatory when Temporal is enabled in staging/production."
+            )
         return {"api_key": settings.temporal_api_key} if settings.temporal_api_key else {}
 
     cert_path = settings.temporal_tls_client_cert_path
