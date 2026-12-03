@@ -90,9 +90,11 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
         raise ProductionPreflightError("ExternalSecret does not reference the required production secret object.")
 
     autoscaling_docs = _load_yaml(overlay / "autoscaling.yaml")
+    base_docs = _load_yaml(deployment_file)
+    pdb_docs = autoscaling_docs + base_docs
     pdbs = {
         (doc.get("spec", {}).get("selector", {}).get("matchLabels") or {}).get("app")
-        for doc in autoscaling_docs
+        for doc in pdb_docs
         if doc.get("kind") == "PodDisruptionBudget"
     }
     hpas = {
