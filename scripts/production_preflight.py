@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import yaml
 
@@ -186,6 +188,183 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
     }
 
 
+_RUNTIME_SECRET_KEYS = {
+    "SECRET_KEY",
+    "INTERNAL_AUTH_KEY_ID",
+    "INTERNAL_AUTH_SECRET",
+    "DEFAULT_TENANT_ID",
+    "CORS_ALLOWED_ORIGINS",
+    "DATABASE_PASSWORD",
+    "MIGRATION_PASSWORD",
+    "AUTH_DATABASE_PASSWORD",
+    "RECOVERY_DATABASE_PASSWORD",
+    "DISPATCHER_DATABASE_PASSWORD",
+    "PROXY_DATABASE_PASSWORD",
+    "REDIS_PASSWORD",
+    "DATABASE_URL",
+    "DATABASE_SYNC_URL",
+    "MIGRATION_DATABASE_URL_OVERRIDE",
+    "AUTH_DATABASE_URL_OVERRIDE",
+    "RECOVERY_DATABASE_URL_OVERRIDE",
+    "DISPATCHER_DATABASE_URL_OVERRIDE",
+    "PROXY_DATABASE_URL_OVERRIDE",
+    "REDIS_URL",
+    "TEMPORAL_HOST",
+    "CREDENTIAL_AUTHORITY_URL",
+    "CREDENTIAL_AUTHORITY_TOKEN",
+    "EVIDENCE_SIGNER_URL",
+    "EVIDENCE_SIGNER_TOKEN",
+    "EVIDENCE_SIGNER_KEY_VERSION",
+    "EVIDENCE_TRUSTED_PUBLIC_KEYS",
+    "S3_WORM_BUCKET",
+    "S3_WORM_RETENTION_DAYS",
+    "S3_EPHEMERAL_BUCKET",
+    "STREAM_C_KMS_URL",
+    "STREAM_C_KMS_TOKEN",
+    "STREAM_C_KMS_KEY_ID",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+}
+
+
+def _decode_secret_value(secret: dict[str, Any], key: str) -> str:
+    encoded = (secret.get("data") or {}).get(key)
+    if not encoded:
+        raise ProductionPreflightError(f"Production Secret is missing required key '{key}'.")
+    try:
+        return base64.b64decode(str(encoded), validate=True).decode("utf-8")
+    except Exception as exc:
+        raise ProductionPreflightError(f"Production Secret key '{key}' is not valid base64 UTF-8.") from exc
+
+
+def _verify_runtime_secret_contract(secret: dict[str, Any]) -> dict[str, Any]:
+    """Validate required runtime configuration without printing or returning secret values."""
+    data = secret.get("data") or {}
+    missing = sorted(_RUNTIME_SECRET_KEYS - set(data))
+    if missing:
+        raise ProductionPreflightError(f"Production runtime Secret is missing keys: {missing}.")
+
+    values = {key: _decode_secret_value(secret, key) for key in _RUNTIME_SECRET_KEYS}
+    if values["DEFAULT_TENANT_ID"].strip().lower() not in ("null", "none", ""):
+        raise ProductionPreflightError("DEFAULT_TENANT_ID must be explicitly set to the null sentinel in production.")
+    if len(values["SECRET_KEY"]) < 32 or len(values["INTERNAL_AUTH_SECRET"]) < 32:
+        raise ProductionPreflightError("Production JWT and internal-auth secrets must each be at least 32 characters.")
+    if values["INTERNAL_AUTH_KEY_ID"].strip().lower() in ("", "v1", "default", "dev"):
+        raise ProductionPreflightError("INTERNAL_AUTH_KEY_ID must be a non-default production key identifier.")
+
+    async_db_urls = (
+        "DATABASE_URL",
+        "AUTH_DATABASE_URL_OVERRIDE",
+        "RECOVERY_DATABASE_URL_OVERRIDE",
+        "DISPATCHER_DATABASE_URL_OVERRIDE",
+        "PROXY_DATABASE_URL_OVERRIDE",
+    )
+    for key in async_db_urls:
+        parsed = urlparse(values[key])
+        query = parse_qs(parsed.query)
+        if parsed.scheme != "postgresql+asyncpg" or query.get("ssl") != ["verify-full"]:
+            raise ProductionPreflightError(f"{key} must be a postgresql+asyncpg URL with ssl=verify-full.")
+        if not parsed.hostname or parsed.hostname in ("localhost", "127.0.0.1") or parsed.hostname.endswith(".svc.cluster.local"):
+            raise ProductionPreflightError(f"{key} must target the managed PostgreSQL DNS endpoint, not a local Service.")
+        if not parsed.username or not parsed.password:
+            raise ProductionPreflightError(f"{key} must use its dedicated database role credentials.")
+
+    sync_db_urls = ("DATABASE_SYNC_URL", "MIGRATION_DATABASE_URL_OVERRIDE")
+    for key in sync_db_urls:
+        parsed = urlparse(values[key])
+        query = parse_qs(parsed.query)
+        if parsed.scheme != "postgresql+psycopg" or query.get("sslmode") != ["verify-full"]:
+            raise ProductionPreflightError(f"{key} must be a postgresql+psycopg URL with sslmode=verify-full.")
+        if not parsed.hostname or parsed.hostname in ("localhost", "127.0.0.1") or parsed.hostname.endswith(".svc.cluster.local"):
+            raise ProductionPreflightError(f"{key} must target the managed PostgreSQL DNS endpoint, not a local Service.")
+        if not parsed.username or not parsed.password:
+            raise ProductionPreflightError(f"{key} must use its dedicated database role credentials.")
+
+    redis_url = urlparse(values["REDIS_URL"])
+    if redis_url.scheme != "rediss" or not redis_url.hostname or redis_url.hostname in ("localhost", "127.0.0.1"):
+        raise ProductionPreflightError("REDIS_URL must use rediss:// and a managed Redis endpoint.")
+    for key in ("CREDENTIAL_AUTHORITY_URL", "EVIDENCE_SIGNER_URL", "STREAM_C_KMS_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"):
+        parsed = urlparse(values[key])
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise ProductionPreflightError(f"{key} must use a valid HTTPS endpoint.")
+
+    temporal_host = values["TEMPORAL_HOST"].strip()
+    if not temporal_host or temporal_host.startswith(("localhost", "127.0.0.1")):
+        raise ProductionPreflightError("TEMPORAL_HOST must point to the managed TLS-enabled Temporal frontend.")
+    try:
+        cors_origins = json.loads(values["CORS_ALLOWED_ORIGINS"])
+        trusted_keys = json.loads(values["EVIDENCE_TRUSTED_PUBLIC_KEYS"])
+    except json.JSONDecodeError as exc:
+        raise ProductionPreflightError("CORS_ALLOWED_ORIGINS and EVIDENCE_TRUSTED_PUBLIC_KEYS must contain valid JSON.") from exc
+    if not isinstance(cors_origins, list) or "*" in cors_origins:
+        raise ProductionPreflightError("CORS_ALLOWED_ORIGINS must be a non-wildcard JSON array.")
+    active_key = values["EVIDENCE_SIGNER_KEY_VERSION"]
+    if not isinstance(trusted_keys, dict) or active_key not in trusted_keys:
+        raise ProductionPreflightError("Active evidence signing key version is absent from EVIDENCE_TRUSTED_PUBLIC_KEYS.")
+
+    role_passwords = [
+        values["DATABASE_PASSWORD"],
+        values["MIGRATION_PASSWORD"],
+        values["AUTH_DATABASE_PASSWORD"],
+        values["RECOVERY_DATABASE_PASSWORD"],
+        values["DISPATCHER_DATABASE_PASSWORD"],
+        values["PROXY_DATABASE_PASSWORD"],
+    ]
+    if any(not value for value in role_passwords) or len(set(role_passwords)) != len(role_passwords):
+        raise ProductionPreflightError("All six PostgreSQL role passwords must be present and distinct.")
+    if not values["REDIS_PASSWORD"]:
+        raise ProductionPreflightError("REDIS_PASSWORD must be present.")
+
+    return {
+        "status": "PASSED",
+        "required_keys": len(_RUNTIME_SECRET_KEYS),
+        "postgres_role_urls_tls_verified": len(async_db_urls) + len(sync_db_urls),
+        "redis_tls": True,
+        "external_https_endpoints": 4,
+        "active_evidence_key_trusted": True,
+        "tenant_fallback_disabled": True,
+    }
+
+
+def _verify_temporal_mtls_secret(secret: dict[str, Any]) -> dict[str, Any]:
+    """Verify the mounted Temporal client identity and CA without exposing private key bytes."""
+    data = secret.get("data") or {}
+    required = {"tls.crt", "tls.key", "ca.crt"}
+    if not required.issubset(data):
+        raise ProductionPreflightError(
+            f"Temporal mTLS Secret is missing keys: {sorted(required - set(data))}."
+        )
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+
+        cert_pem = base64.b64decode(str(data["tls.crt"]), validate=True)
+        key_pem = base64.b64decode(str(data["tls.key"]), validate=True)
+        ca_pem = base64.b64decode(str(data["ca.crt"]), validate=True)
+        cert = x509.load_pem_x509_certificate(cert_pem)
+        key = serialization.load_pem_private_key(key_pem, password=None)
+        x509.load_pem_x509_certificate(ca_pem)
+        cert_public = cert.public_key().public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        key_public = key.public_key().public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        if cert_public != key_public:
+            raise ProductionPreflightError("Temporal client certificate and private key do not match.")
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC)
+        if cert.not_valid_before_utc > now or cert.not_valid_after_utc <= now:
+            raise ProductionPreflightError("Temporal mTLS client certificate is not currently valid.")
+    except ProductionPreflightError:
+        raise
+    except Exception as exc:
+        raise ProductionPreflightError(f"Temporal mTLS certificate material is invalid: {type(exc).__name__}.") from exc
+    return {"status": "PASSED", "client_certificate_valid": True, "private_key_matches": True, "ca_bundle_valid": True}
+
+
 def _kubectl_json(args: list[str]) -> dict[str, Any]:
     proc = subprocess.run(["kubectl", *args], capture_output=True, text=True, check=False)
     if proc.returncode:
@@ -216,7 +395,8 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
     )
     if not ext_ready or ext_ready.get("status") != "True":
         raise ProductionPreflightError("ExternalSecret proofrail-runtime is not Ready=True.")
-    _kubectl_json(["get", "secret", REQUIRED_SECRET_NAME, "-n", namespace, "-o", "json"])
+    runtime_secret = _kubectl_json(["get", "secret", REQUIRED_SECRET_NAME, "-n", namespace, "-o", "json"])
+    runtime_contract = _verify_runtime_secret_contract(runtime_secret)
 
     temporal_external = _kubectl_json(
         ["get", "externalsecret", "proofrail-temporal-client-tls", "-n", namespace, "-o", "json"]
@@ -227,7 +407,10 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
     )
     if not temporal_ready or temporal_ready.get("status") != "True":
         raise ProductionPreflightError("Temporal mTLS ExternalSecret is not Ready=True.")
-    _kubectl_json(["get", "secret", "proofrail-temporal-client-tls", "-n", namespace, "-o", "json"])
+    temporal_secret = _kubectl_json(
+        ["get", "secret", "proofrail-temporal-client-tls", "-n", namespace, "-o", "json"]
+    )
+    temporal_mtls = _verify_temporal_mtls_secret(temporal_secret)
 
     issuer = _kubectl_json(["get", "clusterissuer", REQUIRED_CLUSTER_ISSUER, "-o", "json"])
     issuer_ready = next(
@@ -259,6 +442,8 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
         "status": "PASSED",
         "cluster_secret_store_ready": True,
         "external_secret_ready": True,
+        "runtime_secret_contract": runtime_contract,
+        "temporal_mtls": temporal_mtls,
         "cluster_issuer_ready": True,
         "deployments": states,
     }
