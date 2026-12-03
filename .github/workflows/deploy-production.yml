@@ -124,6 +124,20 @@ jobs:
           kubectl wait --for=condition=ScalingActive hpa/proofrail-egress-proxy -n proofrail --timeout=5m
           kubectl wait --for=condition=ScalingActive hpa/proofrail-worker -n proofrail --timeout=5m
 
+      - name: Wait for the public API load balancer address
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 60); do
+            address="$(kubectl get ingress proofrail-api -n proofrail -o jsonpath='{.status.loadBalancer.ingress[0].hostname}{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
+            if [[ -n "$address" ]]; then
+              echo "Public API load balancer: $address"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Ingress proofrail-api did not receive a load-balancer address within 10 minutes."
+          exit 1
+
       - name: Verify live production prerequisites and TLS material
         run: |
           python scripts/production_preflight.py --manifest-dir release-artifacts --cluster
