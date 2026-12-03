@@ -8,12 +8,12 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import pytest
-import yaml
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
+import pytest
+import yaml
 
 from scripts.production_preflight import (
     ProductionPreflightError,
@@ -182,7 +182,7 @@ def test_production_runtime_secret_contract_rejects_plaintext_postgres() -> None
 def test_temporal_mtls_preflight_validates_client_key_pair() -> None:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "proofrail-temporal-client")])
-    now = datetime.now(UTC)
+    now = datetime.now(UTC).replace(tzinfo=None)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)
