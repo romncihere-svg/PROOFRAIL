@@ -488,6 +488,14 @@ class Settings(BaseSettings):
         description="Controlled egress proxy base URL used by execution workers",
     )
 
+    @field_validator("default_tenant_id", mode="before")
+    @classmethod
+    def parse_null_default_tenant_id(cls, v: Any) -> Any:
+        """Allow explicit null sentinels from environment/secret stores to disable tenant fallback."""
+        if isinstance(v, str) and v.strip().lower() in ("", "none", "null"):
+            return None
+        return v
+
     @field_validator("environment", mode="before")
     @classmethod
     def validate_environment(cls, v: Any) -> str:
