@@ -93,6 +93,29 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
     ):
         raise ProductionPreflightError("ExternalSecret does not reference the required production secret object.")
 
+    temporal_ext = next(
+        (
+            doc
+            for doc in external_secret_docs
+            if doc.get("kind") == "ExternalSecret"
+            and doc.get("metadata", {}).get("name") == "proofrail-temporal-client-tls"
+        ),
+        None,
+    )
+    if temporal_ext is None:
+        raise ProductionPreflightError("Production Temporal mTLS ExternalSecret is missing.")
+    temporal_spec = temporal_ext.get("spec") or {}
+    temporal_store = temporal_spec.get("secretStoreRef") or {}
+    if temporal_store.get("kind") != "ClusterSecretStore" or temporal_store.get("name") != REQUIRED_CLUSTER_SECRET_STORE:
+        raise ProductionPreflightError("Temporal mTLS ExternalSecret must use ClusterSecretStore proofrail-production.")
+    if (temporal_spec.get("target") or {}).get("name") != "proofrail-temporal-client-tls":
+        raise ProductionPreflightError("Temporal mTLS ExternalSecret must materialize proofrail-temporal-client-tls.")
+    if not any(
+        (item.get("extract") or {}).get("key") == "proofrail/production/temporal-mtls"
+        for item in (temporal_spec.get("dataFrom") or [])
+    ):
+        raise ProductionPreflightError("Temporal mTLS ExternalSecret has the wrong remote secret object.")
+
     autoscaling_docs = _load_yaml(overlay / "autoscaling.yaml")
     base_docs = _load_yaml(deployment_file)
     pdb_docs = autoscaling_docs + base_docs
@@ -112,9 +135,9 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
         raise ProductionPreflightError(f"Missing HPA coverage for {sorted(CORE_DEPLOYMENTS - hpas)}.")
 
     patch_expectations = {
-        "api-production-patch.yaml": {"TEMPORAL_ENABLED", "CREDENTIAL_AUTHORITY_BACKEND", "EVIDENCE_SIGNER_BACKEND", "OTEL_ENABLED"},
+        "api-production-patch.yaml": {"TEMPORAL_ENABLED", "TEMPORAL_TLS_ENABLED", "TEMPORAL_TLS_CLIENT_CERT_PATH", "TEMPORAL_TLS_CLIENT_KEY_PATH", "CREDENTIAL_AUTHORITY_BACKEND", "EVIDENCE_SIGNER_BACKEND", "OTEL_ENABLED"},
         "proxy-production-patch.yaml": {"CREDENTIAL_AUTHORITY_BACKEND"},
-        "worker-production-patch.yaml": {"TEMPORAL_ENABLED", "CREDENTIAL_AUTHORITY_BACKEND", "EVIDENCE_SIGNER_BACKEND"},
+        "worker-production-patch.yaml": {"TEMPORAL_ENABLED", "TEMPORAL_TLS_ENABLED", "TEMPORAL_TLS_CLIENT_CERT_PATH", "TEMPORAL_TLS_CLIENT_KEY_PATH", "CREDENTIAL_AUTHORITY_BACKEND", "EVIDENCE_SIGNER_BACKEND"},
     }
     for filename, required_env in patch_expectations.items():
         patch = yaml.safe_load((overlay / filename).read_text(encoding="utf-8"))
@@ -194,6 +217,17 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
     if not ext_ready or ext_ready.get("status") != "True":
         raise ProductionPreflightError("ExternalSecret proofrail-runtime is not Ready=True.")
     _kubectl_json(["get", "secret", REQUIRED_SECRET_NAME, "-n", namespace, "-o", "json"])
+
+    temporal_external = _kubectl_json(
+        ["get", "externalsecret", "proofrail-temporal-client-tls", "-n", namespace, "-o", "json"]
+    )
+    temporal_ready = next(
+        (c for c in (temporal_external.get("status") or {}).get("conditions", []) if c.get("type") == "Ready"),
+        None,
+    )
+    if not temporal_ready or temporal_ready.get("status") != "True":
+        raise ProductionPreflightError("Temporal mTLS ExternalSecret is not Ready=True.")
+    _kubectl_json(["get", "secret", "proofrail-temporal-client-tls", "-n", namespace, "-o", "json"])
 
     issuer = _kubectl_json(["get", "clusterissuer", REQUIRED_CLUSTER_ISSUER, "-o", "json"])
     issuer_ready = next(
