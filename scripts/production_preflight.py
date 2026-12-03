@@ -73,7 +73,7 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
             raise ProductionPreflightError(
                 f"Production-local copy {name} is not byte-identical to the release-root manifest."
             )
-    if any("dependencies.yaml" in resource for resource in resources):
+    if any(Path(resource).name == "dependencies.yaml" for resource in resources):
         raise ProductionPreflightError(
             "Production overlay must not deploy single-replica in-cluster PostgreSQL, Redis, or Temporal."
         )
