@@ -75,12 +75,21 @@ run_netns_verification() {
 
     cleanup() {
         set +e
-        [[ -n "$TARGET_PID" ]] && kill "$TARGET_PID" >/dev/null 2>&1 || true
-        [[ -n "$PROXY_HEALTH_PID" ]] && kill "$PROXY_HEALTH_PID" >/dev/null 2>&1 || true
+        echo "[cleanup] Stopping namespace listeners..."
+        for pid in "$TARGET_PID" "$PROXY_HEALTH_PID"; do
+            if [[ -n "$pid" ]]; then
+                kill -KILL "$pid" >/dev/null 2>&1 || true
+                wait "$pid" >/dev/null 2>&1 || true
+            fi
+        done
         [[ -n "$TMP_TLS_DIR" && -d "$TMP_TLS_DIR" ]] && rm -rf "$TMP_TLS_DIR"
-        ip netns del "$NS_WORKER" >/dev/null 2>&1 || true
-        ip netns del "$NS_PROXY" >/dev/null 2>&1 || true
-        ip netns del "$NS_TARGET" >/dev/null 2>&1 || true
+        for ns in "$NS_WORKER" "$NS_PROXY" "$NS_TARGET"; do
+            if ip netns list | awk '{print $1}' | grep -Fxq "$ns"; then
+                ip netns pids "$ns" 2>/dev/null | xargs -r kill -KILL >/dev/null 2>&1 || true
+                timeout --kill-after=2s 5s ip netns del "$ns" >/dev/null 2>&1 || true
+            fi
+        done
+        echo "[cleanup] Namespace cleanup finished."
     }
     trap cleanup EXIT
 
@@ -492,9 +501,10 @@ run_k8s_cni_verification() {
     # These variables are intentionally function-global: the EXIT trap runs
     # after this function returns, when Bash would otherwise discard locals.
     TMP_K8S_DIR="$(mktemp -d)"
-    CTRL_POD="pr-p015-control-$"
-    TARGET_POD="pr-p015-target-$"
-    TARGET_SVC="pr-p015-target-svc-$"
+    K8S_RUN_ID="${BASHPID:-$}"
+    CTRL_POD="pr-p015-control-${K8S_RUN_ID}"
+    TARGET_POD="pr-p015-target-${K8S_RUN_ID}"
+    TARGET_SVC="pr-p015-target-svc-${K8S_RUN_ID}"
     EXTERNAL_V4="${PROOFRAIL_K8S_EXTERNAL_V4:-1.1.1.1}"
     EXTERNAL_V6="${PROOFRAIL_K8S_EXTERNAL_V6:-2606:4700:4700:1::1111}"
     MONITOR_PIDS=""
