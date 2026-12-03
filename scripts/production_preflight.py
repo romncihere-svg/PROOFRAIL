@@ -54,11 +54,11 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
     resources = set(kustomization.get("resources") or [])
     required_resources = {
         "../proofrail-deployments.yaml",
-        "../network-policy-worker.yaml",
         "../network-policy-proxy.yaml",
         "../proxy-tls-certificate.yaml",
         "external-secrets.yaml",
         "autoscaling.yaml",
+        "cilium-managed-dependencies.yaml",
     }
     missing = required_resources - resources
     if missing:
@@ -117,6 +117,33 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
         for item in (temporal_spec.get("dataFrom") or [])
     ):
         raise ProductionPreflightError("Temporal mTLS ExternalSecret has the wrong remote secret object.")
+
+    cilium_docs = _load_yaml(overlay / "cilium-managed-dependencies.yaml")
+    cilium_targets = {
+        (doc.get("spec", {}).get("endpointSelector", {}).get("matchLabels") or {}).get("app")
+        for doc in cilium_docs
+        if doc.get("kind") == "CiliumNetworkPolicy"
+    }
+    if not CORE_DEPLOYMENTS.issubset(cilium_targets):
+        raise ProductionPreflightError(
+            f"Missing managed dependency CiliumNetworkPolicy coverage: {sorted(CORE_DEPLOYMENTS - cilium_targets)}."
+        )
+    cilium_fqdns = {
+        item.get("matchPattern")
+        for doc in cilium_docs
+        for rule in (doc.get("spec", {}).get("egress") or [])
+        for item in (rule.get("toFQDNs") or [])
+    }
+    required_fqdns = {
+        "**.rds.amazonaws.com",
+        "**.cache.amazonaws.com",
+        "**.tmprl.cloud",
+        "**.internal",
+    }
+    if not required_fqdns.issubset(cilium_fqdns):
+        raise ProductionPreflightError(
+            f"Managed dependency FQDN policy is missing patterns: {sorted(required_fqdns - cilium_fqdns)}."
+        )
 
     autoscaling_docs = _load_yaml(overlay / "autoscaling.yaml")
     base_docs = _load_yaml(deployment_file)
