@@ -67,6 +67,10 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
         raise ProductionPreflightError(
             "Production overlay must not deploy single-replica in-cluster PostgreSQL, Redis, or Temporal."
         )
+    if "../network-policy-worker.yaml" in resources:
+        raise ProductionPreflightError(
+            "Production must use the Cilium managed-dependency FQDN policy, not the in-cluster-only worker policy."
+        )
 
     external_secret_docs = _load_yaml(overlay / "external-secrets.yaml")
     ext = next(
@@ -495,9 +499,61 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
     if not issuer_ready or issuer_ready.get("status") != "True":
         raise ProductionPreflightError("ClusterIssuer proofrail-internal-ca is not Ready=True.")
 
+    _kubectl_json(["get", "crd", "ciliumnetworkpolicies.cilium.io", "-o", "json"])
+    cilium_policies = _kubectl_json(["get", "ciliumnetworkpolicies", "-n", namespace, "-o", "json"])
+    expected_policies = {
+        "proofrail-api-managed-egress",
+        "proofrail-worker-managed-egress",
+        "proofrail-proxy-managed-database-egress",
+    }
+    observed_policies = {
+        (item.get("metadata") or {}).get("name")
+        for item in cilium_policies.get("items", [])
+    }
+    if not expected_policies.issubset(observed_policies):
+        raise ProductionPreflightError(
+            f"Live Cilium managed-egress policies missing: {sorted(expected_policies - observed_policies)}."
+        )
+
+    nodes = _kubectl_json(["get", "nodes", "-o", "json"])
+    ready_nodes = []
+    zones: set[str] = set()
+    for node in nodes.get("items", []):
+        node_status = node.get("status") or {}
+        conditions = node_status.get("conditions") or []
+        if any(condition.get("type") == "Ready" and condition.get("status") == "True" for condition in conditions):
+            ready_nodes.append(node)
+            zone = (node.get("metadata") or {}).get("labels", {}).get("topology.kubernetes.io/zone")
+            if zone:
+                zones.add(zone)
+    if len(ready_nodes) < 3 or len(zones) < 2:
+        raise ProductionPreflightError(
+            f"Production cluster requires at least 3 Ready nodes across 2 zones (ready={len(ready_nodes)}, zones={len(zones)})."
+        )
+
+    hpas = _kubectl_json(["get", "hpa", "-n", namespace, "-o", "json"])
+    hpa_states: dict[str, bool] = {}
+    for item in hpas.get("items", []):
+        name = (item.get("spec", {}).get("scaleTargetRef") or {}).get("name")
+        if name not in CORE_DEPLOYMENTS:
+            continue
+        conditions = item.get("status", {}).get("conditions") or []
+        able = any(c.get("type") == "AbleToScale" and c.get("status") == "True" for c in conditions)
+        active = any(c.get("type") == "ScalingActive" and c.get("status") == "True" for c in conditions)
+        hpa_states[name] = able and active
+    if set(hpa_states) != CORE_DEPLOYMENTS or not all(hpa_states.values()):
+        raise ProductionPreflightError("All three production HPAs must report AbleToScale=True and ScalingActive=True.")
+
     deployments = _kubectl_json(["get", "deployments", "-n", namespace, "-o", "json"])
     states: dict[str, dict[str, int]] = {}
-    for item in deployments.get("items", []):
+    deployment_items = deployments.get("items", [])
+    forbidden = {"proofrail-postgres", "proofrail-redis", "proofrail-temporal"}
+    observed_names = {(item.get("metadata") or {}).get("name") for item in deployment_items}
+    if forbidden.intersection(observed_names):
+        raise ProductionPreflightError(
+            f"Production cluster must not run in-cluster demo dependencies: {sorted(forbidden.intersection(observed_names))}."
+        )
+    for item in deployment_items:
         name = (item.get("metadata") or {}).get("name")
         if name not in CORE_DEPLOYMENTS:
             continue
@@ -520,6 +576,10 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
         "runtime_secret_contract": runtime_contract,
         "temporal_mtls": temporal_mtls,
         "cluster_issuer_ready": True,
+        "cilium_fqdn_policies": sorted(expected_policies),
+        "ready_nodes": len(ready_nodes),
+        "availability_zones": len(zones),
+        "hpa_states": hpa_states,
         "deployments": states,
     }
 
