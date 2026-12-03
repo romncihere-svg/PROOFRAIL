@@ -30,6 +30,7 @@ The ExternalSecret reads a JSON object at `proofrail/production/runtime` from th
 `proofrail-secrets`. Supply these keys (values are never stored in this repository):
 
 - Application: `SECRET_KEY`, `INTERNAL_AUTH_KEY_ID`, `INTERNAL_AUTH_SECRET`,
+  `DEFAULT_TENANT_ID` (literal `null`, disabling the development tenant fallback),
   `CORS_ALLOWED_ORIGINS`.
 - Database: `DATABASE_PASSWORD`, `MIGRATION_PASSWORD`, `AUTH_DATABASE_PASSWORD`,
   `RECOVERY_DATABASE_PASSWORD`, `DISPATCHER_DATABASE_PASSWORD`,
