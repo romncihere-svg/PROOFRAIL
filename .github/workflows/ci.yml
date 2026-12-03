@@ -343,3 +343,24 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  production-manifest-validation:
+    name: Production Kustomize Overlay Validation
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubectl Kustomize renderer
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.31.0
+      - name: Render production overlay
+        run: |
+          set -euo pipefail
+          kubectl kustomize deploy/k8s/production > /tmp/proofrail-production-rendered.yaml
+          grep -q "kind: ExternalSecret" /tmp/proofrail-production-rendered.yaml
+          grep -q "pod-security.kubernetes.io/enforce: restricted" /tmp/proofrail-production-rendered.yaml
+          grep -q "kind: HorizontalPodAutoscaler" /tmp/proofrail-production-rendered.yaml
+          if grep -Eq "name: proofrail-(postgres|redis|temporal)$" /tmp/proofrail-production-rendered.yaml; then
+            echo "Production overlay unexpectedly contains in-cluster stateful dependencies."
+            exit 1
+          fi
