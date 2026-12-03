@@ -310,6 +310,10 @@ All 20 tenant-scoped tables are protected by `ENABLE ROW LEVEL SECURITY` and `FO
 - **Historical M2 Scope Boundary:** At the M2 validation point, full egress proxy forward-tunneling (`proofrail-egress-proxy`), Temporal workflow orchestration, distributed 3-tier recovery, and cryptographic evidence signing were explicitly outside the M2 claims. Subsequent M3 code and CI cover portions of these capabilities; their production operation still depends on the external services and acceptance gates documented in `deploy/k8s/production/README.md` and `docs/PRODUCTION_READINESS.md`.
 
 
+## Production deployment and readiness
+
+The production Kubernetes overlay, deployment workflow, and operator acceptance gates are documented in [`docs/PRODUCTION_READINESS.md`](docs/PRODUCTION_READINESS.md) and [`deploy/k8s/production/README.md`](deploy/k8s/production/README.md). A successful CI run is not production readiness: keep `production_ready=false` until external infrastructure, strict verification, restore/failover drills, security review, and canary acceptance have passed for the exact release.
+
 ## Verified release bundles
 
 Successful pushes to `main` run the release-bundle job only after the backend, dashboard, Linux network-isolation, and dual-stack Kubernetes/Cilium checks pass. The GitHub Actions artifact `proofrail-verified-release-bundles` contains the source and final ZIPs, SHA-256 checksums, and a machine-readable readiness report (30-day retention).
