@@ -420,8 +420,31 @@ def _verify_runtime_secret_contract(secret: dict[str, Any]) -> dict[str, Any]:
     ]
     if any(not value for value in role_passwords) or len(set(role_passwords)) != len(role_passwords):
         raise ProductionPreflightError("All six PostgreSQL role passwords must be present and distinct.")
-    if not values["REDIS_PASSWORD"]:
-        raise ProductionPreflightError("REDIS_PASSWORD must be present.")
+    if not values["REDIS_PASSWORD"] or values["REDIS_PASSWORD"] in role_passwords:
+        raise ProductionPreflightError("REDIS_PASSWORD must be present and distinct from every PostgreSQL role password.")
+    if len(values["CREDENTIAL_AUTHORITY_TOKEN"]) < 16:
+        raise ProductionPreflightError("CREDENTIAL_AUTHORITY_TOKEN must contain at least 16 characters.")
+    if len(values["EVIDENCE_SIGNER_TOKEN"]) < 16 or len(values["STREAM_C_KMS_TOKEN"]) < 16:
+        raise ProductionPreflightError("External signer and Stream C KMS tokens must each contain at least 16 characters.")
+    if not values["S3_WORM_BUCKET"] or not values["S3_EPHEMERAL_BUCKET"]:
+        raise ProductionPreflightError("Both WORM and ephemeral S3 buckets must be configured.")
+    if values["S3_WORM_BUCKET"] == values["S3_EPHEMERAL_BUCKET"]:
+        raise ProductionPreflightError("WORM and ephemeral evidence storage must use separate S3 buckets.")
+    if not values["STREAM_C_KMS_KEY_ID"]:
+        raise ProductionPreflightError("STREAM_C_KMS_KEY_ID must be configured.")
+    try:
+        retention_days = int(values["S3_WORM_RETENTION_DAYS"])
+    except ValueError as exc:
+        raise ProductionPreflightError("S3_WORM_RETENTION_DAYS must be a positive integer.") from exc
+    if retention_days < 1:
+        raise ProductionPreflightError("S3_WORM_RETENTION_DAYS must be at least 1.")
+    if not all(
+        isinstance(origin, str)
+        and urlparse(origin).scheme == "https"
+        and bool(urlparse(origin).hostname)
+        for origin in cors_origins
+    ):
+        raise ProductionPreflightError("Every production CORS origin must be an explicit HTTPS origin.")
 
     return {
         "status": "PASSED",
