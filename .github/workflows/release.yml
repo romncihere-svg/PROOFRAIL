@@ -113,6 +113,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyyaml pytest
 
+      - name: Install kubectl for Kustomize rendering
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.31.0
+
       - name: Download stamped release manifests
         uses: actions/download-artifact@v4
         with:
@@ -127,6 +132,9 @@ jobs:
           grep -q "secretName: proofrail-egress-proxy-tls" deploy/k8s/proofrail-deployments.yaml
           pytest tests/unit/test_k8s_manifest_consistency.py -v
           python scripts/production_preflight.py --manifest-dir downloaded-release
+          kubectl kustomize downloaded-release/production > /tmp/proofrail-production-rendered.yaml
+          grep -q 'kind: ExternalSecret' /tmp/proofrail-production-rendered.yaml
+          grep -q 'pod-security.kubernetes.io/enforce: restricted' /tmp/proofrail-production-rendered.yaml
           if command -v kubectl >/dev/null 2>&1 && kubectl config current-context >/dev/null 2>&1; then
             python scripts/deployment_preflight.py --namespace proofrail
           fi
