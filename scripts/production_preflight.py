@@ -156,6 +156,15 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
     ):
         raise ProductionPreflightError("GHCR ExternalSecret references the wrong remote secret object.")
 
+    proxy_policy = yaml.safe_load((overlay / "network-policy-proxy.yaml").read_text(encoding="utf-8"))
+    proxy_ingress_apps = {
+        (peer.get("podSelector") or {}).get("matchLabels", {}).get("app")
+        for rule in (proxy_policy.get("spec", {}).get("ingress") or [])
+        for peer in (rule.get("from") or [])
+    }
+    if not {"proofrail-api", "proofrail-worker"}.issubset(proxy_ingress_apps):
+        raise ProductionPreflightError("The controlled egress proxy must accept API and worker ingress on its dispatch port.")
+
     cilium_docs = _load_yaml(overlay / "cilium-managed-dependencies.yaml")
     cilium_targets = {
         (doc.get("spec", {}).get("endpointSelector", {}).get("matchLabels") or {}).get("app")
