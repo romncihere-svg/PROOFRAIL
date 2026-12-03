@@ -77,19 +77,19 @@ run_netns_verification() {
         set +e
         echo "[cleanup] Stopping namespace listeners..."
         for pid in "$TARGET_PID" "$PROXY_HEALTH_PID"; do
-            if [[ -n "$pid" ]]; then
-                kill -KILL "$pid" >/dev/null 2>&1 || true
-                wait "$pid" >/dev/null 2>&1 || true
-            fi
+            [[ -n "$pid" ]] && kill -KILL "$pid" >/dev/null 2>&1 || true
         done
         [[ -n "$TMP_TLS_DIR" && -d "$TMP_TLS_DIR" ]] && rm -rf "$TMP_TLS_DIR"
+        # Network namespace teardown can block while the kernel releases veth
+        # references. Run it asynchronously so the verifier always returns;
+        # this CI runner is disposable and the namespace names are per-process.
         for ns in "$NS_WORKER" "$NS_PROXY" "$NS_TARGET"; do
-            if ip netns list | awk '{print $1}' | grep -Fxq "$ns"; then
+            (
                 ip netns pids "$ns" 2>/dev/null | xargs -r kill -KILL >/dev/null 2>&1 || true
                 timeout --kill-after=2s 5s ip netns del "$ns" >/dev/null 2>&1 || true
-            fi
+            ) >/dev/null 2>&1 &
         done
-        echo "[cleanup] Namespace cleanup finished."
+        echo "[cleanup] Namespace teardown scheduled."
     }
     trap cleanup EXIT
 
@@ -221,7 +221,7 @@ PY
     done
 
     echo "[4/8] Starting dual-stack proxy listeners (8443) and TLS target listeners (443)..."
-    ip netns exec "$NS_PROXY" python3 - <<'PY' &
+    ip netns exec "$NS_PROXY" python3 - <<'PY' >/dev/null 2>&1 &
 import socket, threading
 
 def serve_proxy(family, bind_addr):
@@ -243,7 +243,7 @@ t4.join()
 PY
     PROXY_HEALTH_PID=$!
 
-    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY' &
+    ip netns exec "$NS_TARGET" python3 - "$TMP_TLS_DIR" <<'PY' >/dev/null 2>&1 &
 import socket, ssl, sys, threading
 
 tls_dir = sys.argv[1]
