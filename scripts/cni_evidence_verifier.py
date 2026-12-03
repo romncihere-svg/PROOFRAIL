@@ -398,21 +398,23 @@ def _parse_cilium_endpoints_json(raw_json: str) -> dict[str, dict[str, Any]]:
 def _sum_cilium_policy_denies(metrics_text: str) -> int:
     """Extract Cilium Policy-denied drops from Prometheus or cilium-dbg metrics output."""
     total = 0
-    matched = False
+    metric_family_seen = False
     for line in metrics_text.splitlines():
         if "cilium_drop_count_total" not in line:
             continue
+        metric_family_seen = True
         if not re.search(r'\breason=(?:"Policy denied"|Policy denied)(?:\s|}|$)', line):
             continue
         value_match = re.search(r"\s+(\d+(?:\.\d+)?)\s*$", line)
         if value_match is None:
             continue
-        matched = True
         total += int(float(value_match.group(1)))
-    if not matched:
+    if not metric_family_seen:
         raise CNIObservabilityMissingError(
-            "Cilium metrics missing cilium_drop_count_total with reason='Policy denied' observability."
+            "Cilium metrics missing the cilium_drop_count_total metric family."
         )
+    # Cilium only emits a reason-labelled series after its first event. An
+    # absent Policy-denied series in a before snapshot is a valid zero baseline.
     return total
 
 
