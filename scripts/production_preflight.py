@@ -629,6 +629,8 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
         if (ingress.get("metadata") or {}).get("name") != "proofrail-api":
             continue
         spec = ingress.get("spec") or {}
+        if spec.get("ingressClassName") != "alb":
+            continue
         annotations = (ingress.get("metadata") or {}).get("annotations") or {}
         rule_hosts = {
             rule.get("host")
