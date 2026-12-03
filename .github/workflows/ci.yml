@@ -141,11 +141,11 @@ jobs:
           kind load docker-image proofrail-ci:local --name proofrail-ci
           # Provide a controlled dual-stack egress endpoint outside Kubernetes.
           docker network create --driver bridge \
-            --subnet 198.51.101.0/24 --gateway 198.51.101.254 \
+            --subnet 1.1.1.0/24 --gateway 1.1.1.254 \
             --ipv6 --subnet 2606:4700:4700:1::/64 --gateway 2606:4700:4700:1::1 \
             proofrail-external
           docker run -d --name proofrail-external-target --network kind -v "$PWD/scripts/ci_external_target.py:/tmp/ci_external_target.py:ro" proofrail-ci:local python3 /tmp/ci_external_target.py
-          docker network connect --ip 198.51.101.1 --ip6 2606:4700:4700:1::1111 proofrail-external proofrail-external-target
+          docker network connect --ip 1.1.1.1 --ip6 2606:4700:4700:1::1111 proofrail-external proofrail-external-target
           docker network connect proofrail-external proofrail-ci-control-plane
           docker network connect proofrail-external proofrail-ci-worker
           cilium install \
