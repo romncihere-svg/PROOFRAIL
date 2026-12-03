@@ -56,9 +56,9 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
     kustomization = yaml.safe_load(kustomization_file.read_text(encoding="utf-8"))
     resources = set(kustomization.get("resources") or [])
     required_resources = {
-        "../proofrail-deployments.yaml",
-        "../network-policy-proxy.yaml",
-        "../proxy-tls-certificate.yaml",
+        "proofrail-deployments.yaml",
+        "network-policy-proxy.yaml",
+        "proxy-tls-certificate.yaml",
         "external-secrets.yaml",
         "autoscaling.yaml",
         "cilium-managed-dependencies.yaml",
@@ -66,6 +66,13 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
     missing = required_resources - resources
     if missing:
         raise ProductionPreflightError(f"Production overlay missing resources: {sorted(missing)}")
+    for name in ("proofrail-deployments.yaml", "network-policy-proxy.yaml", "proxy-tls-certificate.yaml"):
+        overlay_copy = overlay / name
+        root_copy = manifest_dir / name
+        if not overlay_copy.is_file() or not root_copy.is_file() or overlay_copy.read_bytes() != root_copy.read_bytes():
+            raise ProductionPreflightError(
+                f"Production-local copy {name} is not byte-identical to the release-root manifest."
+            )
     if any("dependencies.yaml" in resource for resource in resources):
         raise ProductionPreflightError(
             "Production overlay must not deploy single-replica in-cluster PostgreSQL, Redis, or Temporal."
