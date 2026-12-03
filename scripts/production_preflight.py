@@ -246,9 +246,16 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
         if "-----BEGIN " in path.read_text(encoding="utf-8"):
             raise ProductionPreflightError(f"Private key or certificate material found in {path}.")
 
+    platform_examples = (
+        "ingress.example.yaml",
+        "cluster-secret-store.example.yaml",
+        "cluster-issuer.example.yaml",
+    )
+    for example in platform_examples:
+        example_path = overlay / "platform" / example
+        if not example_path.is_file():
+            raise ProductionPreflightError(f"Production platform example is missing: {example}.")
     ingress_example = overlay / "platform" / "ingress.example.yaml"
-    if not ingress_example.is_file():
-        raise ProductionPreflightError("Production ALB/WAF ingress example is missing.")
     if "REPLACE_WITH_" not in ingress_example.read_text(encoding="utf-8"):
         raise ProductionPreflightError("Ingress example must remain a clearly marked, non-applied template.")
 
