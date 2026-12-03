@@ -20,6 +20,7 @@ from cni_evidence_verifier import (  # noqa: E402
     FlowEndpointSpec,
     TargetSpec,
     _is_ovs_policy_denial_flow,
+    _sum_cilium_policy_denies,
     identify_cni_from_node_evidence,
     resolve_verified_ovs_policy_tables,
     verify_cni_evidence,
@@ -339,6 +340,17 @@ def test_03_p0_16_cilium_attributable_verdicts_zero_delta_unrelated_and_missing_
     assert res["worker_verdicts"] == 1
     assert res["proxy_verdicts"] == 1
 
+
+
+def test_cilium_policy_drop_metric_parser_accepts_cli_and_prometheus_formats() -> None:
+    cli_metrics = (
+        "cilium_drop_count_total direction=EGRESS reason=Policy denied 42.000000\n"
+        "cilium_drop_count_total direction=EGRESS reason=Invalid source ip 12.000000\n"
+    )
+    prometheus_metrics = 'cilium_drop_count_total{reason="Policy denied"} 7\n'
+
+    assert _sum_cilium_policy_denies(cli_metrics) == 42
+    assert _sum_cilium_policy_denies(prometheus_metrics) == 7
 
 def test_04_p0_16_calico_per_pod_chain_delta_rejects_unrelated_and_zero() -> None:
     """Verify Calico enforces positive IPv4 & IPv6 deltas inside cali-fw-<iface> plus flow_logs."""
