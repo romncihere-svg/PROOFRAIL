@@ -46,6 +46,9 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
         raise ProductionPreflightError("Release artifact is missing proofrail-deployments.yaml.")
 
     pinned_image = verify_deployments_pinned(deployment_file)
+    digest_file = manifest_dir / "IMAGE_DIGEST.txt"
+    if not digest_file.is_file() or digest_file.read_text(encoding="utf-8").strip() != pinned_image:
+        raise ProductionPreflightError("IMAGE_DIGEST.txt does not match the pinned workload image in the release manifest.")
     overlay = manifest_dir / "production"
     kustomization_file = overlay / "kustomization.yaml"
     if not kustomization_file.is_file():
