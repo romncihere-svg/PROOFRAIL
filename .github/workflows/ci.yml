@@ -30,7 +30,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: ruff format --check src tests benchmarks
-      - run: ruff check src tests benchmarks scripts/package_source.py scripts/stamp_k8s_image_digest.py scripts/verify_external_infra.py scripts/deployment_preflight.py scripts/production_preflight.py scripts/aws_benchmark_provenance.py
+      - run: ruff check src tests benchmarks scripts/package_source.py scripts/stamp_k8s_image_digest.py scripts/verify_external_infra.py scripts/deployment_preflight.py scripts/production_preflight.py scripts/create_ci_evidence_provenance.py scripts/aws_benchmark_provenance.py
       - run: mypy --strict src/proofrail
       - run: lint-imports
       - run: pip-audit
