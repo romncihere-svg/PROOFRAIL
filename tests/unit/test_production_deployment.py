@@ -37,11 +37,12 @@ def _release_fixture(tmp_path: Path) -> Path:
         shutil.copy2(K8S / name, tmp_path / name)
     shutil.copytree(K8S / "production", tmp_path / "production")
     digest = hashlib.sha256(b"proofrail-production-preflight-test-image").hexdigest()
-    stamp_deployments_image(
+    pinned = stamp_deployments_image(
         tmp_path / "proofrail-deployments.yaml",
         image_repo="ghcr.io/romncihere-svg/proofrail-api",
         digest=f"sha256:{digest}",
     )
+    (tmp_path / "IMAGE_DIGEST.txt").write_text(pinned + "\\n", encoding="utf-8")
     return tmp_path
 
 
