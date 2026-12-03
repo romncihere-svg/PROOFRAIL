@@ -66,17 +66,17 @@ run_netns_verification() {
     command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 is required."; exit 1; }
     require_ipv6_kernel
 
-    local NS_WORKER="pr_worker_$$"
-    local NS_PROXY="pr_proxy_$$"
-    local NS_TARGET="pr_target_$$"
-    local TMP_TLS_DIR=""
-    local TARGET_PID=""
-    local PROXY_HEALTH_PID=""
+    NS_WORKER="pr_worker_$"
+    NS_PROXY="pr_proxy_$"
+    NS_TARGET="pr_target_$"
+    TMP_TLS_DIR=""
+    TARGET_PID=""
+    PROXY_HEALTH_PID=""
 
     cleanup() {
         set +e
         echo "[cleanup] Stopping namespace listeners..."
-        for pid in "$TARGET_PID" "$PROXY_HEALTH_PID"; do
+        for pid in "${TARGET_PID:-}" "${PROXY_HEALTH_PID:-}"; do
             [[ -n "$pid" ]] && kill -KILL "$pid" >/dev/null 2>&1 || true
         done
         [[ -n "$TMP_TLS_DIR" && -d "$TMP_TLS_DIR" ]] && rm -rf "$TMP_TLS_DIR"
