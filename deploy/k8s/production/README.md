@@ -9,7 +9,7 @@ multi-zone services (or Temporal Cloud), not single-replica in-cluster demo Depl
 Install and configure these before applying the overlay:
 
 1. Kubernetes cluster with at least three schedulable worker nodes across at least two
-   availability zones, a CNI that enforces NetworkPolicy, metrics-server, and an ingress
+   availability zones, Cilium with FQDN policy support, metrics-server, and an ingress
    controller / cloud load balancer with TLS for the API Service.
 2. External Secrets Operator and a Ready `ClusterSecretStore` named
    `proofrail-production`. Its workload identity must have read-only access to exactly
@@ -55,6 +55,14 @@ A second ExternalSecret reads `proofrail/production/temporal-mtls` and creates
 `tls.crt`, `tls.key`, and `ca.crt`. API and worker pods mount this Secret read-only;
 the runtime uses the client certificate/key and CA bundle for verified Temporal mTLS.
 Rotate this certificate through the secret manager and restart workloads after rotation.
+
+Production Cilium egress rules permit managed dependencies only on their expected DNS
+suffixes and ports: RDS (`**.rds.amazonaws.com:5432`), ElastiCache
+(`**.cache.amazonaws.com:6379`), Temporal Cloud (`**.tmprl.cloud:7233`), internal
+Vault/signer/KMS/OTLP services (`**.internal` on 443/8200/4317), and AWS S3/KMS endpoints
+on 443. If your provider uses different DNS suffixes, update the Cilium policy with the
+exact approved endpoint names before deployment; do not replace these rules with wildcard
+internet access.
 
 All PostgreSQL URLs must use the `ssl=verify-full` asyncpg / psycopg TLS mode and the
 real managed database DNS name (not the in-cluster service alias). For private CA roots,
