@@ -84,13 +84,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/netns
-          sudo timeout 180s bash scripts/verify_linux_egress_isolation.sh --mode netns 2>&1 | tee artifacts/netns/netns-verification.log
+          sudo timeout --kill-after=10s 180s bash scripts/verify_linux_egress_isolation.sh --mode netns 2>&1 | tee artifacts/netns/netns-verification.log
           grep -qE "ALL LINUX KERNEL IPv4 \+ IPv6 ISOLATION CHECKS PASSED" artifacts/netns/netns-verification.log
       - name: Execute Docker internal bridge & dual-stack isolation verification
         run: |
           set -euo pipefail
           mkdir -p artifacts/docker
-          timeout 180s bash scripts/verify_linux_egress_isolation.sh --mode docker 2>&1 | tee artifacts/docker/docker-verification.log
+          timeout --kill-after=10s 180s bash scripts/verify_linux_egress_isolation.sh --mode docker 2>&1 | tee artifacts/docker/docker-verification.log
           grep -q "Worker reaches proofrail-egress-proxy:8443" artifacts/docker/docker-verification.log
       - name: Upload Linux & Docker firewall verification artifacts
         if: always()
