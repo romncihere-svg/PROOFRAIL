@@ -62,9 +62,9 @@ The ExternalSecret reads a JSON object at `proofrail/production/runtime` from th
   `RECOVERY_DATABASE_URL_OVERRIDE`, `DISPATCHER_DATABASE_URL_OVERRIDE`,
   `PROXY_DATABASE_URL_OVERRIDE`.
 - Redis and Temporal: `REDIS_URL` (must use `rediss://` with certificate verification),
-  `TEMPORAL_HOST` (TLS-enabled endpoint), `TEMPORAL_TLS_ENABLED=true`, and any
-  `TEMPORAL_API_KEY` used by the Temporal deployment. The overlay enables mTLS and
-  sets the client certificate/key/CA file paths in API and worker pods.
+  `REDIS_PASSWORD`, `TEMPORAL_HOST` (TLS-enabled endpoint), and optional
+  `TEMPORAL_API_KEY`. The production overlay sets `TEMPORAL_TLS_ENABLED=true` and
+  mounts the client certificate/key/CA paths into API and worker pods.
 - Vault credential authority: `CREDENTIAL_AUTHORITY_URL`, `CREDENTIAL_AUTHORITY_TOKEN`.
 - Evidence signing: `EVIDENCE_SIGNER_URL`, `EVIDENCE_SIGNER_TOKEN`,
   `EVIDENCE_SIGNER_KEY_VERSION`, `EVIDENCE_TRUSTED_PUBLIC_KEYS`.
