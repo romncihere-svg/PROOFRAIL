@@ -335,6 +335,30 @@ class Settings(BaseSettings):
         default=False,
         description="Enable live Temporal server workflow submission (uses local orchestrator/Time-skipping env when False)",
     )
+    temporal_tls_enabled: bool = Field(
+        default=False,
+        description="Require TLS for Temporal gRPC connections in staging/production",
+    )
+    temporal_tls_ca_cert_path: str | None = Field(
+        default=None,
+        description="Optional PEM CA bundle for validating the Temporal server certificate",
+    )
+    temporal_tls_client_cert_path: str | None = Field(
+        default=None,
+        description="Optional PEM mTLS client certificate path for Temporal",
+    )
+    temporal_tls_client_key_path: str | None = Field(
+        default=None,
+        description="Optional PEM mTLS client private key path for Temporal",
+    )
+    temporal_tls_server_name: str | None = Field(
+        default=None,
+        description="Optional TLS server-name override for the Temporal frontend",
+    )
+    temporal_api_key: str | None = Field(
+        default=None,
+        description="Optional Temporal API key; transmitted only over verified TLS",
+    )
     otel_enabled: bool = Field(
         default=False,
         description="Enable OpenTelemetry SDK exporter and W3C TraceContext instrumentation",
@@ -516,6 +540,23 @@ class Settings(BaseSettings):
                 raise ValueError(f"STREAM_C_KMS_URL must use HTTPS in {self.environment}.")
             if not self.stream_c_kms_verify_tls:
                 raise ValueError(f"STREAM_C_KMS_VERIFY_TLS must be True in {self.environment}.")
+            if self.temporal_enabled:
+                if not self.temporal_tls_enabled:
+                    raise ValueError(
+                        f"TEMPORAL_TLS_ENABLED must be True when Temporal is enabled in {self.environment}."
+                    )
+                has_client_cert = bool(self.temporal_tls_client_cert_path)
+                has_client_key = bool(self.temporal_tls_client_key_path)
+                if has_client_cert != has_client_key:
+                    raise ValueError(
+                        "TEMPORAL_TLS_CLIENT_CERT_PATH and TEMPORAL_TLS_CLIENT_KEY_PATH must be configured together."
+                    )
+                if not self.temporal_api_key and not (has_client_cert and has_client_key):
+                    raise ValueError(
+                        f"Temporal production authentication requires TEMPORAL_API_KEY or an mTLS client certificate/key in {self.environment}."
+                    )
+                if self.temporal_api_key and len(self.temporal_api_key.strip()) < 16:
+                    raise ValueError("TEMPORAL_API_KEY must contain at least 16 non-whitespace characters.")
             if self.otel_enabled:
                 otlp_url = (self.otel_exporter_otlp_endpoint or "").strip()
                 if not otlp_url or not otlp_url.startswith("https://"):
