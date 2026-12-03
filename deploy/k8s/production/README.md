@@ -59,7 +59,7 @@ Rotate this certificate through the secret manager and restart workloads after r
 Production Cilium egress rules permit managed dependencies only on their expected DNS
 suffixes and ports: RDS (`**.rds.amazonaws.com:5432`), ElastiCache
 (`**.cache.amazonaws.com:6379`), Temporal Cloud (`**.tmprl.cloud:7233`), internal
-Vault/signer/KMS/OTLP services (`**.internal` on 443/8200/4317), and AWS S3/KMS endpoints
+private managed services (`**.internal` on 5432/6379/7233/443/8200/4317), and AWS S3/KMS endpoints
 on 443. If your provider uses different DNS suffixes, update the Cilium policy with the
 exact approved endpoint names before deployment; do not replace these rules with wildcard
 internet access.
