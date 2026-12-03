@@ -27,6 +27,7 @@ from proofrail.evidence.storage import S3EphemeralStore
 from proofrail.idempotency.jcs import blake3_hash, jcs_canonicalize_bytes
 from scripts.aws_benchmark_provenance import build_detached_provenance
 from scripts.verify_external_infra import (
+    _resolve_expected_repo,
     evaluate_external_infrastructure,
     main,
     verify_aws_benchmarks,
@@ -1162,3 +1163,7 @@ def test_cli_strict_exits_nonzero_on_blocked_or_failed(
     monkeypatch.setenv("PROOFRAIL_DOCKER_VERIFIED_LOG", str(bad_log))
     assert main(["--output", str(out_file)]) == 1
     assert main(["--strict", "--output", str(out_file)]) == 1
+
+def test_external_infra_provenance_defaults_to_this_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PROOFRAIL_GITHUB_REPOSITORY", raising=False)
+    assert _resolve_expected_repo(None) == "romncihere-svg/PROOFRAIL"
