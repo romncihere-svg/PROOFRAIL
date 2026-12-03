@@ -573,3 +573,7 @@ def test_p0_43_production_temporal_requires_authenticated_tls() -> None:
     )
     assert configured.temporal_enabled is True
     assert configured.temporal_tls_enabled is True
+
+def test_p0_44_production_null_tenant_fallback_secret_sentinel() -> None:
+    settings = Settings(**{**_prod_base_kwargs(), "default_tenant_id": "null"})
+    assert settings.default_tenant_id is None
