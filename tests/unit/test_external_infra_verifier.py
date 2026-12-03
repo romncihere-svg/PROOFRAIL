@@ -1164,6 +1164,6 @@ def test_cli_strict_exits_nonzero_on_blocked_or_failed(
     assert main(["--output", str(out_file)]) == 1
     assert main(["--strict", "--output", str(out_file)]) == 1
 
-def test_external_infra_provenance_defaults_to_this_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_external_infra_defaults_to_this_repo(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PROOFRAIL_GITHUB_REPOSITORY", raising=False)
     assert _resolve_expected_repo(None) == "romncihere-svg/PROOFRAIL"
