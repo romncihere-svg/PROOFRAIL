@@ -108,11 +108,21 @@ jobs:
       - name: Apply production overlay from the verified release artifact
         run: kubectl apply -k release-artifacts/production
 
+      - name: Wait for external secrets and proxy certificate
+        run: |
+          kubectl wait --for=condition=Ready externalsecret/proofrail-runtime -n proofrail --timeout=5m
+          kubectl wait --for=condition=Ready externalsecret/proofrail-temporal-client-tls -n proofrail --timeout=5m
+          kubectl wait --for=condition=Ready externalsecret/proofrail-ghcr-pull -n proofrail --timeout=5m
+          kubectl wait --for=condition=Ready certificate/proofrail-egress-proxy-tls -n proofrail --timeout=5m
+
       - name: Wait for production workloads
         run: |
           kubectl rollout status deployment/proofrail-api -n proofrail --timeout=10m
           kubectl rollout status deployment/proofrail-egress-proxy -n proofrail --timeout=10m
           kubectl rollout status deployment/proofrail-worker -n proofrail --timeout=10m
+          kubectl wait --for=condition=ScalingActive hpa/proofrail-api -n proofrail --timeout=5m
+          kubectl wait --for=condition=ScalingActive hpa/proofrail-egress-proxy -n proofrail --timeout=5m
+          kubectl wait --for=condition=ScalingActive hpa/proofrail-worker -n proofrail --timeout=5m
 
       - name: Verify live production prerequisites and TLS material
         run: |
