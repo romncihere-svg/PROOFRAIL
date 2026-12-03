@@ -538,8 +538,11 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
         docker_auths = json.loads(docker_config).get("auths") or {}
     except json.JSONDecodeError as exc:
         raise ProductionPreflightError("GHCR dockerconfigjson is invalid JSON.") from exc
-    if "ghcr.io" not in docker_auths:
-        raise ProductionPreflightError("GHCR dockerconfigjson does not contain a ghcr.io registry entry.")
+    ghcr_auth = docker_auths.get("ghcr.io")
+    if not isinstance(ghcr_auth, dict) or not (
+        ghcr_auth.get("auth") or (ghcr_auth.get("username") and ghcr_auth.get("password"))
+    ):
+        raise ProductionPreflightError("GHCR dockerconfigjson does not contain usable ghcr.io credentials.")
 
     issuer = _kubectl_json(["get", "clusterissuer", REQUIRED_CLUSTER_ISSUER, "-o", "json"])
     issuer_ready = next(
