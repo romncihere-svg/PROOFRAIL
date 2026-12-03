@@ -18,7 +18,11 @@ K8S = ROOT / "deploy" / "k8s"
 
 def _release_fixture(tmp_path: Path) -> Path:
     shutil.copy2(K8S / "proofrail-deployments.yaml", tmp_path / "proofrail-deployments.yaml")
-    for name in ("network-policy-worker.yaml", "network-policy-proxy.yaml", "proxy-tls-certificate.yaml"):
+    for name in (
+        "network-policy-worker.yaml",
+        "network-policy-proxy.yaml",
+        "proxy-tls-certificate.yaml",
+    ):
         shutil.copy2(K8S / name, tmp_path / name)
     shutil.copytree(K8S / "production", tmp_path / "production")
     digest = hashlib.sha256(b"proofrail-production-preflight-test-image").hexdigest()
