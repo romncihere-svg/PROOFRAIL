@@ -32,6 +32,20 @@ Create the DNS record for the resulting ALB hostname. The live preflight require
 Ingress named `proofrail-api`, a matching TLS host, a provisioned load-balancer address,
 and non-placeholder ACM certificate and WAF ARNs for ALB ingress.
 
+## Platform prerequisites
+
+Install External Secrets Operator with an IRSA-enabled ServiceAccount in the `external-secrets`
+namespace. Grant its role read-only access to exactly the three Secrets Manager objects below,
+then copy and apply `platform/cluster-secret-store.example.yaml` after setting the correct
+AWS region and ServiceAccount identity. Do not grant broad Secrets Manager access.
+
+Install cert-manager, provision your internal CA certificate and private key as Secret
+`proofrail-internal-ca` in the `cert-manager` namespace, then apply
+`platform/cluster-issuer.example.yaml`. Keep the CA private key outside this repository.
+
+Install AWS Load Balancer Controller with its least-privilege IAM role and configure the
+WAFv2 ACL and ACM certificate before applying the public API ingress example.
+
 ## Secret contract
 
 The ExternalSecret reads a JSON object at `proofrail/production/runtime` from the
