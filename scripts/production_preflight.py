@@ -626,6 +626,8 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
     ingress_list = _kubectl_json(["get", "ingresses", "-n", namespace, "-o", "json"])
     ingress_ready = False
     for ingress in ingress_list.get("items", []):
+        if (ingress.get("metadata") or {}).get("name") != "proofrail-api":
+            continue
         spec = ingress.get("spec") or {}
         annotations = (ingress.get("metadata") or {}).get("annotations") or {}
         rule_hosts = {
