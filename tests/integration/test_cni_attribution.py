@@ -350,9 +350,10 @@ def test_cilium_policy_drop_metric_parser_accepts_cli_and_prometheus_formats() -
 
     assert _sum_cilium_policy_denies(cli_metrics) == 42
     assert _sum_cilium_policy_denies(prometheus_metrics) == 7
-    assert _sum_cilium_policy_denies(
+    zero_baseline = (
         "cilium_drop_count_total direction=EGRESS reason=Invalid source ip 12.000000\n"
-    ) == 0
+    )
+    assert _sum_cilium_policy_denies(zero_baseline) == 0
 
 
 def test_04_p0_16_calico_per_pod_chain_delta_rejects_unrelated_and_zero() -> None:
