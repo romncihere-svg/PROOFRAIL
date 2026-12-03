@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import yaml
 
@@ -285,6 +285,23 @@ def _verify_runtime_secret_contract(secret: dict[str, Any]) -> dict[str, Any]:
         "DISPATCHER_DATABASE_URL_OVERRIDE",
         "PROXY_DATABASE_URL_OVERRIDE",
     )
+    expected_db_roles = {
+        "DATABASE_URL": ("proofrail_app", "DATABASE_PASSWORD"),
+        "AUTH_DATABASE_URL_OVERRIDE": ("proofrail_auth", "AUTH_DATABASE_PASSWORD"),
+        "RECOVERY_DATABASE_URL_OVERRIDE": ("proofrail_recovery", "RECOVERY_DATABASE_PASSWORD"),
+        "DISPATCHER_DATABASE_URL_OVERRIDE": ("proofrail_dispatcher", "DISPATCHER_DATABASE_PASSWORD"),
+        "PROXY_DATABASE_URL_OVERRIDE": ("proofrail_proxy", "PROXY_DATABASE_PASSWORD"),
+        "DATABASE_SYNC_URL": ("proofrail_app", "DATABASE_PASSWORD"),
+        "MIGRATION_DATABASE_URL_OVERRIDE": ("proofrail_migrator", "MIGRATION_PASSWORD"),
+    }
+    for key in async_db_urls + sync_db_urls:
+        parsed = urlparse(values[key])
+        expected_user, password_key = expected_db_roles[key]
+        if parsed.username != expected_user or unquote(parsed.password or "") != values[password_key]:
+            raise ProductionPreflightError(
+                f"{key} must authenticate as its dedicated role and match that role's configured password."
+            )
+
     for key in async_db_urls:
         parsed = urlparse(values[key])
         query = parse_qs(parsed.query)
@@ -328,10 +345,16 @@ def _verify_runtime_secret_contract(secret: dict[str, Any]) -> dict[str, Any]:
         or not (redis_url.hostname.endswith(".cache.amazonaws.com") or redis_url.hostname.endswith(".internal"))
     ):
         raise ProductionPreflightError("REDIS_URL must use rediss:// and an approved managed Redis DNS endpoint.")
-    for key in ("CREDENTIAL_AUTHORITY_URL", "EVIDENCE_SIGNER_URL", "STREAM_C_KMS_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"):
+    for key in ("CREDENTIAL_AUTHORITY_URL", "EVIDENCE_SIGNER_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"):
         parsed = urlparse(values[key])
         if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".internal"):
             raise ProductionPreflightError(f"{key} must use an HTTPS endpoint under the approved private .internal DNS suffix.")
+    kms_url = urlparse(values["STREAM_C_KMS_URL"])
+    if kms_url.scheme != "https" or not kms_url.hostname or not (
+        kms_url.hostname.endswith(".internal")
+        or (kms_url.hostname.startswith("kms.") and kms_url.hostname.endswith(".amazonaws.com"))
+    ):
+        raise ProductionPreflightError("STREAM_C_KMS_URL must use HTTPS on a private .internal or AWS KMS endpoint.")
 
     temporal_host = values["TEMPORAL_HOST"].strip()
     temporal_hostname = urlparse(f"//{temporal_host}").hostname or ""
