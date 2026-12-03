@@ -564,7 +564,9 @@ class Settings(BaseSettings):
                         f"Temporal production authentication requires TEMPORAL_API_KEY or an mTLS client certificate/key in {self.environment}."
                     )
                 if self.temporal_api_key and len(self.temporal_api_key.strip()) < 16:
-                    raise ValueError("TEMPORAL_API_KEY must contain at least 16 non-whitespace characters.")
+                    raise ValueError(
+                        "TEMPORAL_API_KEY must contain at least 16 non-whitespace characters."
+                    )
             if self.otel_enabled:
                 otlp_url = (self.otel_exporter_otlp_endpoint or "").strip()
                 if not otlp_url or not otlp_url.startswith("https://"):
