@@ -7,6 +7,14 @@
       value: "1"
     - name: TEMPORAL_ENABLED
       value: "true"
+    - name: TEMPORAL_TLS_ENABLED
+      value: "true"
+    - name: TEMPORAL_TLS_CA_CERT_PATH
+      value: /etc/proofrail/temporal/ca.crt
+    - name: TEMPORAL_TLS_CLIENT_CERT_PATH
+      value: /etc/proofrail/temporal/tls.crt
+    - name: TEMPORAL_TLS_CLIENT_KEY_PATH
+      value: /etc/proofrail/temporal/tls.key
     - name: TEMPORAL_NAMESPACE
       value: default
     - name: TEMPORAL_TASK_QUEUE
@@ -82,3 +90,23 @@
 - op: add
   path: /spec/template/spec/containers/0/imagePullPolicy
   value: IfNotPresent
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    name: temporal-client-tls
+    mountPath: /etc/proofrail/temporal
+    readOnly: true
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: temporal-client-tls
+    secret:
+      secretName: proofrail-temporal-client-tls
+      defaultMode: 288
+      items:
+        - key: tls.crt
+          path: tls.crt
+        - key: tls.key
+          path: tls.key
+        - key: ca.crt
+          path: ca.crt
