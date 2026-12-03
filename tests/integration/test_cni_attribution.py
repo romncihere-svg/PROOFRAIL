@@ -341,7 +341,6 @@ def test_03_p0_16_cilium_attributable_verdicts_zero_delta_unrelated_and_missing_
     assert res["proxy_verdicts"] == 1
 
 
-
 def test_cilium_policy_drop_metric_parser_accepts_cli_and_prometheus_formats() -> None:
     cli_metrics = (
         "cilium_drop_count_total direction=EGRESS reason=Policy denied 42.000000\n"
@@ -351,6 +350,7 @@ def test_cilium_policy_drop_metric_parser_accepts_cli_and_prometheus_formats() -
 
     assert _sum_cilium_policy_denies(cli_metrics) == 42
     assert _sum_cilium_policy_denies(prometheus_metrics) == 7
+
 
 def test_04_p0_16_calico_per_pod_chain_delta_rejects_unrelated_and_zero() -> None:
     """Verify Calico enforces positive IPv4 & IPv6 deltas inside cali-fw-<iface> plus flow_logs."""
