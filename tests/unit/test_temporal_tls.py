@@ -10,7 +10,7 @@ from proofrail.core.config import Settings
 from proofrail.orchestration.temporal import build_temporal_connect_options
 
 
-def test_development_temporal_connection_remains_plaintext_only_when_explicitly_unsecured() -> None:
+def test_development_temporal_tls_is_opt_in() -> None:
     settings = Settings(environment="development", temporal_tls_enabled=False)
     assert build_temporal_connect_options(settings) == {}
 
