@@ -93,6 +93,7 @@ jobs:
           timeout --kill-after=10s 180s bash scripts/verify_linux_egress_isolation.sh --mode docker 2>&1 | tee artifacts/docker/docker-verification.log
           grep -q "Worker reaches proofrail-egress-proxy:8443" artifacts/docker/docker-verification.log
       - name: Upload Linux & Docker firewall verification artifacts
+        id: upload_evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -100,6 +101,43 @@ jobs:
           path: |
             artifacts/netns/
             artifacts/docker/
+          retention-days: 90
+      - name: Create GitHub-verifiable Linux and Docker provenance
+        if: success()
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/provenance
+          python scripts/create_ci_evidence_provenance.py \
+            --repository "${{ github.repository }}" \
+            --workflow ".github/workflows/ci.yml" \
+            --job-name "linux-netns-and-docker-isolation" \
+            --run-id "${{ github.run_id }}" \
+            --artifact-id "${{ steps.upload_evidence.outputs.artifact-id }}" \
+            --artifact-name "linux-netns-docker-isolation-evidence" \
+            --artifact-digest "${{ steps.upload_evidence.outputs.artifact-digest }}" \
+            --artifact-member-path "netns/netns-verification.log" \
+            --member-file artifacts/netns/netns-verification.log \
+            --event "${{ github.event_name }}" \
+            --output artifacts/provenance/netns-provenance.json
+          python scripts/create_ci_evidence_provenance.py \
+            --repository "${{ github.repository }}" \
+            --workflow ".github/workflows/ci.yml" \
+            --job-name "linux-netns-and-docker-isolation" \
+            --run-id "${{ github.run_id }}" \
+            --artifact-id "${{ steps.upload_evidence.outputs.artifact-id }}" \
+            --artifact-name "linux-netns-docker-isolation-evidence" \
+            --artifact-digest "${{ steps.upload_evidence.outputs.artifact-digest }}" \
+            --artifact-member-path "docker/docker-verification.log" \
+            --member-file artifacts/docker/docker-verification.log \
+            --event "${{ github.event_name }}" \
+            --output artifacts/provenance/docker-provenance.json
+      - name: Upload Linux and Docker provenance manifests
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-netns-docker-provenance
+          path: artifacts/provenance/*.json
+          retention-days: 90
 
   k8s-dual-stack-cilium-isolation:
     runs-on: ubuntu-24.04
@@ -230,13 +268,37 @@ jobs:
             kubectl exec -n kube-system "$p" -- cilium-dbg metrics list >> artifacts/k8s/cilium-metrics.log 2>&1 || true
           done
       - name: Upload dual-stack Cilium verification evidence artifacts
+        id: upload_evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: k8s-dual-stack-cilium-evidence
-          path: |
-            artifacts/k8s/
-            deploy/k8s/
+          path: artifacts/k8s/
+          retention-days: 90
+      - name: Create GitHub-verifiable Kubernetes CNI provenance
+        if: success()
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/provenance
+          python scripts/create_ci_evidence_provenance.py \
+            --repository "${{ github.repository }}" \
+            --workflow ".github/workflows/ci.yml" \
+            --job-name "k8s-dual-stack-cilium-isolation" \
+            --run-id "${{ github.run_id }}" \
+            --artifact-id "${{ steps.upload_evidence.outputs.artifact-id }}" \
+            --artifact-name "k8s-dual-stack-cilium-evidence" \
+            --artifact-digest "${{ steps.upload_evidence.outputs.artifact-digest }}" \
+            --artifact-member-path "k8s/k8s-cni-verification.log" \
+            --member-file artifacts/k8s/k8s-cni-verification.log \
+            --event "${{ github.event_name }}" \
+            --output artifacts/provenance/k8s-provenance.json
+      - name: Upload Kubernetes provenance manifest
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k8s-dual-stack-cilium-provenance
+          path: artifacts/provenance/k8s-provenance.json
+          retention-days: 90
       - name: Cleanup controlled external egress target
         if: always()
         run: |
