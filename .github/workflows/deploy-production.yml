@@ -101,6 +101,7 @@ jobs:
           kubectl get crd externalsecrets.external-secrets.io
           kubectl get crd clustersecretstores.external-secrets.io
           kubectl get crd certificates.cert-manager.io
+          kubectl get crd ciliumnetworkpolicies.cilium.io
           kubectl get clustersecretstore proofrail-production
           kubectl get clusterissuer proofrail-internal-ca
 
