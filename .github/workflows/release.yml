@@ -79,6 +79,9 @@ jobs:
           pytest tests/unit/test_k8s_manifest_consistency.py -v
           cp deploy/k8s/*.yaml artifacts/release/
           cp -R deploy/k8s/production artifacts/release/production
+          cp artifacts/release/proofrail-deployments.yaml artifacts/release/production/proofrail-deployments.yaml
+          cp artifacts/release/network-policy-proxy.yaml artifacts/release/production/network-policy-proxy.yaml
+          cp artifacts/release/proxy-tls-certificate.yaml artifacts/release/production/proxy-tls-certificate.yaml
           python scripts/production_preflight.py --manifest-dir artifacts/release
           cp trivy-results.sarif artifacts/release/
 
