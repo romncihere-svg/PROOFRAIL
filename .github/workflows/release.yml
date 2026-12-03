@@ -78,6 +78,8 @@ jobs:
           python scripts/stamp_k8s_image_digest.py --verify-only --manifest deploy/k8s/proofrail-deployments.yaml
           pytest tests/unit/test_k8s_manifest_consistency.py -v
           cp deploy/k8s/*.yaml artifacts/release/
+          cp -R deploy/k8s/production artifacts/release/production
+          python scripts/production_preflight.py --manifest-dir artifacts/release
           cp trivy-results.sarif artifacts/release/
 
       - name: Attest build provenance
@@ -124,6 +126,7 @@ jobs:
           grep -q "mountPath: /etc/proofrail/tls" deploy/k8s/proofrail-deployments.yaml
           grep -q "secretName: proofrail-egress-proxy-tls" deploy/k8s/proofrail-deployments.yaml
           pytest tests/unit/test_k8s_manifest_consistency.py -v
+          python scripts/production_preflight.py --manifest-dir downloaded-release
           if command -v kubectl >/dev/null 2>&1 && kubectl config current-context >/dev/null 2>&1; then
             python scripts/deployment_preflight.py --namespace proofrail
           fi
