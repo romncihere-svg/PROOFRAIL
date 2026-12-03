@@ -350,10 +350,7 @@ def test_cilium_policy_drop_metric_parser_accepts_cli_and_prometheus_formats() -
 
     assert _sum_cilium_policy_denies(cli_metrics) == 42
     assert _sum_cilium_policy_denies(prometheus_metrics) == 7
-    zero_baseline = (
-        "cilium_drop_count_total direction=EGRESS "
-        "reason=Invalid source ip 12.000000\n"
-    )
+    zero_baseline = "cilium_drop_count_total direction=EGRESS reason=Invalid source ip 12.000000\n"
     assert _sum_cilium_policy_denies(zero_baseline) == 0
 
 
