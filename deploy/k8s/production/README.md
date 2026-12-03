@@ -1,0 +1,88 @@
+# PROOFRAIL production Kubernetes overlay
+
+This overlay is the production workload profile. It deliberately **does not** include
+`deploy/k8s/dependencies.yaml`: PostgreSQL, Redis, and Temporal must be managed,
+multi-zone services (or Temporal Cloud), not single-replica in-cluster demo Deployments.
+
+## Required cluster components
+
+Install and configure these before applying the overlay:
+
+1. Kubernetes cluster with at least three schedulable worker nodes across at least two
+   availability zones, a CNI that enforces NetworkPolicy, metrics-server, and an ingress
+   controller / cloud load balancer with TLS for the API Service.
+2. External Secrets Operator and a Ready `ClusterSecretStore` named
+   `proofrail-production`. Its workload identity must have read-only access to exactly
+   the production secret object below.
+3. cert-manager and a Ready `ClusterIssuer` named `proofrail-internal-ca`, backed by
+   your organization PKI. Do not commit CA private keys.
+4. Managed PostgreSQL 16+, Redis 7.2+, and Temporal (or Temporal Cloud), with multi-zone
+   failover, encryption at rest, TLS in transit, private network connectivity, monitoring,
+   point-in-time recovery, and tested restore procedures.
+5. S3 WORM bucket with Object Lock enabled and default COMPLIANCE retention; separate
+   ephemeral S3 bucket with lifecycle/version cleanup; Vault/KMS endpoints and an external
+   Ed25519 evidence signer; an HTTPS OTLP collector.
+
+## Secret contract
+
+The ExternalSecret reads a JSON object at `proofrail/production/runtime` from the
+`proofrail-production` ClusterSecretStore and materializes it as Kubernetes Secret
+`proofrail-secrets`. Supply these keys (values are never stored in this repository):
+
+- Application: `SECRET_KEY`, `INTERNAL_AUTH_KEY_ID`, `INTERNAL_AUTH_SECRET`,
+  `CORS_ALLOWED_ORIGINS`.
+- Database: `DATABASE_PASSWORD`, `MIGRATION_PASSWORD`, `AUTH_DATABASE_PASSWORD`,
+  `RECOVERY_DATABASE_PASSWORD`, `DISPATCHER_DATABASE_PASSWORD`,
+  `PROXY_DATABASE_PASSWORD`, `DATABASE_URL`, `DATABASE_SYNC_URL`,
+  `MIGRATION_DATABASE_URL_OVERRIDE`, `AUTH_DATABASE_URL_OVERRIDE`,
+  `RECOVERY_DATABASE_URL_OVERRIDE`, `DISPATCHER_DATABASE_URL_OVERRIDE`,
+  `PROXY_DATABASE_URL_OVERRIDE`.
+- Redis and Temporal: `REDIS_URL` (must use `rediss://` with certificate verification),
+  `TEMPORAL_HOST` (TLS-enabled endpoint; configure Temporal client TLS in the app
+  before exposing this profile to untrusted networks).
+- Vault credential authority: `CREDENTIAL_AUTHORITY_URL`, `CREDENTIAL_AUTHORITY_TOKEN`.
+- Evidence signing: `EVIDENCE_SIGNER_URL`, `EVIDENCE_SIGNER_TOKEN`,
+  `EVIDENCE_SIGNER_KEY_VERSION`, `EVIDENCE_TRUSTED_PUBLIC_KEYS`.
+- Evidence storage and shredding: `S3_WORM_BUCKET`, `S3_WORM_RETENTION_DAYS`,
+  `S3_EPHEMERAL_BUCKET`, `STREAM_C_KMS_URL`, `STREAM_C_KMS_TOKEN`,
+  `STREAM_C_KMS_KEY_ID`.
+- Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT` (HTTPS).
+
+All PostgreSQL URLs must use the `ssl=verify-full` asyncpg / psycopg TLS mode and the
+real managed database DNS name (not the in-cluster service alias). For private CA roots,
+provision the CA trust bundle into the image/runtime trust store before deployment.
+Do not put credentials in URLs in Git; URLs belong only in the secret manager.
+
+The database URLs are deliberately separate for the application, auth, recovery,
+dispatcher, proxy, and migration roles. Never reuse a privileged migration credential
+for runtime services. The config validator checks that role passwords are distinct.
+
+## Release and deployment
+
+1. Publish a release image by pushing a `vX.Y.Z` tag. The release workflow scans the
+   image, pushes it to GHCR, captures its real OCI digest, and stamps the digest into
+   the release artifact. The `production` overlay is included in that artifact.
+2. Configure repository/environment variables `AWS_REGION`, `EKS_CLUSTER_NAME`,
+   and `AWS_DEPLOY_ROLE_ARN` (or adapt the deployment workflow for another provider).
+   Configure the production GitHub Environment with required reviewers and protection
+   rules before allowing deployments.
+3. Ensure the External Secrets store and cert-manager ClusterIssuer are Ready, then run
+   the `Deploy PROOFRAIL production` workflow with the exact release tag.
+4. The workflow applies the stamped artifact, waits for API/proxy/worker rollouts, and
+   runs live preflight checks. It does not create AWS accounts, databases, Vault, KMS,
+   PKI, S3 buckets, or Kubernetes clusters for you.
+
+## Operational gates
+
+- Do not route production traffic until a real ingress/load balancer, DNS, WAF, TLS
+  certificate, and rate limits are configured.
+- Enable database TLS verification, Redis TLS verification, and Temporal TLS/mTLS.
+  The current Temporal client integration must be upgraded to support TLS before using
+  a public or untrusted Temporal endpoint.
+- Run `python scripts/verify_external_infra.py` from a controlled runner with the
+  production secret-manager/AWS/Vault/KMS credentials and retained signed provenance
+  artifacts. All required checks must pass.
+- Verify encrypted backups and complete a restore drill; test Redis failover and Temporal
+  namespace/task-queue recovery; document RPO/RTO and on-call escalation.
+- Keep `production_ready=false` until the live preflight, external-infrastructure
+  verification, security review, restore drill, and canary acceptance all pass.
