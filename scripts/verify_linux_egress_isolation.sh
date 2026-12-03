@@ -480,8 +480,8 @@ PY
 import urllib.request
 with urllib.request.urlopen("http://proofrail-egress-proxy:8443/egress/v1/health", timeout=5) as r:
     assert r.status == 200
-print("PASS: Worker reaches proofrail-egress-proxy:8443 cleanly.")
 PY
+    echo "PASS: Worker reaches proofrail-egress-proxy:8443 cleanly."
 }
 
 run_k8s_cni_verification() {
