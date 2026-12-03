@@ -547,6 +547,7 @@ async def test_p0_24_standalone_egress_proxy_asgi_entrypoint() -> None:
         d = await client.post("/egress/v1/dispatch", json={})
         assert d.status_code in (401, 403, 422)
 
+
 def test_p0_43_production_temporal_requires_authenticated_tls() -> None:
     kwargs = _prod_base_kwargs()
     with pytest.raises(ValueError, match="TEMPORAL_TLS_ENABLED"):
@@ -573,6 +574,7 @@ def test_p0_43_production_temporal_requires_authenticated_tls() -> None:
     )
     assert configured.temporal_enabled is True
     assert configured.temporal_tls_enabled is True
+
 
 def test_p0_44_production_null_tenant_fallback_secret_sentinel() -> None:
     settings = Settings(**{**_prod_base_kwargs(), "default_tenant_id": "null"})
