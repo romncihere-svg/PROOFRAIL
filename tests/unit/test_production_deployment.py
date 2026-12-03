@@ -110,6 +110,7 @@ def test_production_overlay_rejects_missing_hpa_coverage(tmp_path: Path) -> None
     with pytest.raises(ProductionPreflightError, match="HPA coverage"):
         verify_static_release(release)
 
+
 def _secret_doc(values: dict[str, str]) -> dict[str, dict[str, str]]:
     return {
         "data": {
