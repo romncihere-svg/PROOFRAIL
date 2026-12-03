@@ -81,6 +81,11 @@ jobs:
           python scripts/production_preflight.py --manifest-dir release-artifacts
           python -m compileall -q scripts/production_preflight.py scripts/deployment_preflight.py
 
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.31.0
+
       - name: Configure AWS credentials using GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
