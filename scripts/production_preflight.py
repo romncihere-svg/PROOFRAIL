@@ -343,8 +343,11 @@ def _verify_runtime_secret_contract(secret: dict[str, Any]) -> dict[str, Any]:
         or not redis_url.hostname
         or redis_url.hostname in ("localhost", "127.0.0.1")
         or not (redis_url.hostname.endswith(".cache.amazonaws.com") or redis_url.hostname.endswith(".internal"))
+        or unquote(redis_url.password or "") != values["REDIS_PASSWORD"]
     ):
-        raise ProductionPreflightError("REDIS_URL must use rediss:// and an approved managed Redis DNS endpoint.")
+        raise ProductionPreflightError(
+            "REDIS_URL must use rediss://, an approved managed Redis DNS endpoint, and the configured Redis password."
+        )
     for key in ("CREDENTIAL_AUTHORITY_URL", "EVIDENCE_SIGNER_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"):
         parsed = urlparse(values[key])
         if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".internal"):
