@@ -56,6 +56,12 @@ A second ExternalSecret reads `proofrail/production/temporal-mtls` and creates
 the runtime uses the client certificate/key and CA bundle for verified Temporal mTLS.
 Rotate this certificate through the secret manager and restart workloads after rotation.
 
+A third ExternalSecret reads `proofrail/production/ghcr-pull` and creates the
+`proofrail-ghcr-pull` `kubernetes.io/dockerconfigjson` Secret. Store a fine-scoped GHCR
+credential with read:packages permission there; it is mounted as an imagePullSecret by
+all three workloads. Rotate it before expiry. The live preflight checks the registry
+entry exists without printing the credential.
+
 Production Cilium egress rules permit managed dependencies only on their expected DNS
 suffixes and ports: RDS (`**.rds.amazonaws.com:5432`), ElastiCache
 (`**.cache.amazonaws.com:6379`), Temporal Cloud (`**.tmprl.cloud:7233`), internal
