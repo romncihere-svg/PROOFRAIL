@@ -249,6 +249,7 @@ jobs:
           EOF
           kubectl apply -n proofrail -f deploy/k8s/network-policy-worker.yaml
           kubectl apply -n proofrail -f deploy/k8s/network-policy-proxy.yaml
+          kubectl apply --dry-run=server -f deploy/k8s/production/cilium-managed-dependencies.yaml
           kubectl wait -n proofrail --for=condition=Ready pod/proofrail-worker-ci pod/proofrail-proxy-ci --timeout=120s
           kubectl get nodes,pods,svc,netpol -A -o wide | tee artifacts/k8s/cluster-topology.txt
           PROXY_SVC_IPS="$(kubectl get svc -n proofrail proofrail-egress-proxy -o jsonpath='{.spec.clusterIPs[*]}')"
