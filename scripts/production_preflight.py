@@ -246,6 +246,12 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
         if "-----BEGIN " in path.read_text(encoding="utf-8"):
             raise ProductionPreflightError(f"Private key or certificate material found in {path}.")
 
+    ingress_example = overlay / "platform" / "ingress.example.yaml"
+    if not ingress_example.is_file():
+        raise ProductionPreflightError("Production ALB/WAF ingress example is missing.")
+    if "REPLACE_WITH_" not in ingress_example.read_text(encoding="utf-8"):
+        raise ProductionPreflightError("Ingress example must remain a clearly marked, non-applied template.")
+
     return {
         "status": "PASSED",
         "pinned_image": pinned_image,
@@ -617,6 +623,37 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
             f"Production cluster requires at least 3 Ready nodes across 2 zones (ready={len(ready_nodes)}, zones={len(zones)})."
         )
 
+    ingress_list = _kubectl_json(["get", "ingresses", "-n", namespace, "-o", "json"])
+    ingress_ready = False
+    for ingress in ingress_list.get("items", []):
+        spec = ingress.get("spec") or {}
+        annotations = (ingress.get("metadata") or {}).get("annotations") or {}
+        rule_hosts = {
+            rule.get("host")
+            for rule in (spec.get("rules") or [])
+            if rule.get("host")
+        }
+        tls_hosts = {
+            host
+            for tls in (spec.get("tls") or [])
+            for host in (tls.get("hosts") or [])
+        }
+        load_balancer = (ingress.get("status") or {}).get("loadBalancer") or {}
+        has_address = bool(load_balancer.get("ingress"))
+        if not rule_hosts or not rule_hosts.intersection(tls_hosts) or not has_address:
+            continue
+        if spec.get("ingressClassName") == "alb":
+            cert_arn = annotations.get("alb.ingress.kubernetes.io/certificate-arn", "")
+            waf_arn = annotations.get("alb.ingress.kubernetes.io/wafv2-acl-arn", "")
+            if not cert_arn or "REPLACE_WITH_" in cert_arn or not waf_arn or "REPLACE_WITH_" in waf_arn:
+                continue
+        ingress_ready = True
+        break
+    if not ingress_ready:
+        raise ProductionPreflightError(
+            "A live API Ingress with a matching TLS host and load-balancer address is required; ALB ingress also requires ACM and WAF ARNs."
+        )
+
     hpas = _kubectl_json(["get", "hpa", "-n", namespace, "-o", "json"])
     hpa_states: dict[str, bool] = {}
     for item in hpas.get("items", []):
@@ -667,6 +704,7 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
         "ready_nodes": len(ready_nodes),
         "availability_zones": len(zones),
         "hpa_states": hpa_states,
+        "public_ingress_ready": True,
         "deployments": states,
     }
 
