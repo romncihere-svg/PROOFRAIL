@@ -103,9 +103,17 @@ for runtime services. The config validator checks that role passwords are distin
   The API readiness check and worker now share the TLS-aware Temporal client helper;
   production configuration fails closed if Temporal is enabled without TLS and either
   an API key or a client certificate/key pair.
-- Run `python scripts/verify_external_infra.py` from a controlled runner with the
-  production secret-manager/AWS/Vault/KMS credentials and retained signed provenance
-  artifacts. All required checks must pass.
+- Run `python scripts/verify_external_infra.py --strict` from a controlled Linux runner
+  with production secret-manager/AWS/Vault/KMS credentials, Docker, kubectl, kind, and a
+  GitHub token with Actions read access. The CI workflow now publishes
+  `linux-netns-docker-provenance` and `k8s-dual-stack-cilium-provenance` artifacts; download
+  them from the same successful CI run and set `PROOFRAIL_NETNS_PROVENANCE`,
+  `PROOFRAIL_DOCKER_PROVENANCE`, and `PROOFRAIL_K8S_PROVENANCE` to the corresponding JSON
+  file paths. Set `PROOFRAIL_AWS_PROVENANCE_PATH` to the detached AWS benchmark provenance
+  file and `OTEL_COLLECTOR_VERIFY_URL` to the collector's trace lookup endpoint. The
+  verifier checks the exact GitHub workflow run, successful job, artifact ID, artifact ZIP
+  digest, and member digest through the GitHub API. Its default repository is
+  `romncihere-svg/PROOFRAIL`. All nine external integration checks must pass.
 - Verify encrypted backups and complete a restore drill; test Redis failover and Temporal
   namespace/task-queue recovery; document RPO/RTO and on-call escalation.
 - Keep `production_ready=false` until the live preflight, external-infrastructure
