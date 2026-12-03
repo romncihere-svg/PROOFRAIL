@@ -115,7 +115,9 @@ for runtime services. The config validator checks that role passwords are distin
 3. Ensure the External Secrets store and cert-manager ClusterIssuer are Ready, then run
    the `Deploy PROOFRAIL production` workflow with the exact release tag.
 4. The workflow applies the stamped artifact, waits for API/proxy/worker rollouts, and
-   runs live preflight checks. It does not create AWS accounts, databases, Vault, KMS,
+   runs live preflight checks for Cilium agents/operator, managed-egress policies, multi-zone
+   nodes, HPA metrics, ExternalSecrets, Temporal mTLS, GHCR pulls, and the public ALB/WAF/TLS
+   ingress. It does not create AWS accounts, databases, Vault, KMS,
    PKI, S3 buckets, or Kubernetes clusters for you.
 
 ## Operational gates
