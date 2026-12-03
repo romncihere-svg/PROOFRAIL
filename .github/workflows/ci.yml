@@ -312,6 +312,7 @@ jobs:
       - dashboard
       - linux-netns-and-docker-isolation
       - k8s-dual-stack-cilium-isolation
+      - production-manifest-validation
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -368,6 +369,24 @@ jobs:
               f"{digest}  proofrail_m3_source.zip\n{digest}  proofrail-m3-final.zip\n",
               encoding="utf-8",
           )
+          required_ci_jobs = [
+              "backend",
+              "dashboard",
+              "linux-netns-and-docker-isolation",
+              "k8s-dual-stack-cilium-isolation",
+              "production-manifest-validation",
+          ]
+          remaining_blockers = [
+              "Provision EKS with at least three Ready nodes across two availability zones, Cilium FQDN policy, metrics-server, ingress, WAF, DNS, and public API TLS.",
+              "Install External Secrets Operator and a Ready ClusterSecretStore named proofrail-production with least-privilege access to the three production secret objects.",
+              "Install cert-manager and a Ready ClusterIssuer named proofrail-internal-ca backed by the organization's PKI.",
+              "Provision managed PostgreSQL, Redis, and Temporal with TLS verification, high availability, point-in-time recovery, and tested backups/restores.",
+              "Provision Vault credential authority, an independently operated Ed25519 evidence signer, S3 Object Lock COMPLIANCE WORM storage, a separate ephemeral S3 bucket, Stream C KMS, and an HTTPS OTLP collector.",
+              "Populate proofrail/production/runtime, proofrail/production/temporal-mtls, and proofrail/production/ghcr-pull in the external secret manager.",
+              "Configure GitHub Environment production, AWS_REGION, EKS_CLUSTER_NAME, AWS_DEPLOY_ROLE_ARN, AWS OIDC trust, EKS access entries/RBAC, and required deployment reviewers.",
+              "Run scripts/verify_external_infra.py --strict and pass all nine external integration checks using authenticated CI provenance artifacts.",
+              "Complete restore/failover drills, security review, canary acceptance, and documented RPO/RTO and on-call procedures.",
+          ]
           report = {
               "repository": "${{ github.repository }}",
               "commit": "${{ github.sha }}",
@@ -376,20 +395,76 @@ jobs:
               "archive_entries": len(zipfile.ZipFile(source).namelist()),
               "size_bytes": len(source_bytes),
               "sha256": digest,
-              "required_ci_jobs": [
-                  "backend", "dashboard",
-                  "linux-netns-and-docker-isolation",
-                  "k8s-dual-stack-cilium-isolation"
-              ],
+              "required_ci_jobs": required_ci_jobs,
+              "production_code_hardening": {
+                  "status": "included_in_repository",
+                  "kubernetes_overlay": "deploy/k8s/production",
+                  "deployment_workflow": ".github/workflows/deploy-production.yml",
+                  "static_and_live_preflight": "scripts/production_preflight.py",
+                  "external_infrastructure_verifier": "scripts/verify_external_infra.py",
+                  "restricted_pod_security": True,
+                  "cilium_fqdn_egress": True,
+                  "external_secrets": [
+                      "proofrail/production/runtime",
+                      "proofrail/production/temporal-mtls",
+                      "proofrail/production/ghcr-pull",
+                  ],
+                  "temporal_mtls": True,
+                  "private_ghcr_pull": True,
+                  "ci_evidence_provenance_artifacts": [
+                      "linux-netns-docker-provenance",
+                      "k8s-dual-stack-cilium-provenance",
+                  ],
+              },
+              "production_deployed": False,
               "production_ready": False,
+              "remaining_blockers": remaining_blockers,
               "production_readiness_note": (
-                  "CI success and clean packaging do not provision external Vault, "
-                  "independent signers, S3/KMS, OTLP, or a production Kubernetes cluster."
+                  "Repository hardening and deployment automation are implemented, but no production "
+                  "cloud resources or credentials were provisioned by CI. Keep production_ready=false "
+                  "until all external blockers, live checks, restore drills, security review, and canary acceptance pass."
               ),
           }
           Path("release-readiness.json").write_text(
               json.dumps(report, indent=2) + "\n", encoding="utf-8"
           )
+          markdown = [
+              "# PROOFRAIL Release and Production Readiness",
+              "",
+              f"- Repository: {report['repository']}",
+              f"- Commit: {report['commit']}",
+              f"- CI run: {report['workflow_run_id']}",
+              f"- Source/final archives identical: {report['source_final_identical']}",
+              f"- Archive entries: {report['archive_entries']}",
+              f"- Archive size: {report['size_bytes']} bytes",
+              f"- SHA-256: {report['sha256']}",
+              "",
+              "## CI validation",
+              "",
+              *[f"- PASS required: {job}" for job in required_ci_jobs],
+              "",
+              "## Production code included",
+              "",
+              "- Restricted Kubernetes production overlay with Cilium FQDN egress policies",
+              "- External Secrets for runtime configuration, Temporal mTLS, and private GHCR pulls",
+              "- Managed PostgreSQL/Redis/Temporal endpoint TLS requirements and secret preflight",
+              "- HPA/PDB, zone/node spread, non-root containers, read-only filesystems, seccomp, and dropped capabilities",
+              "- OIDC-gated EKS deployment workflow with rollout and live preflight checks",
+              "- GitHub API-verifiable provenance for Linux, Docker, and Kubernetes isolation evidence",
+              "",
+              "## Production blockers",
+              "",
+              *[f"- BLOCKED: {item}" for item in remaining_blockers],
+              "",
+              "## Final status",
+              "",
+              "- Repository hardening: included in this source revision",
+              "- Production deployment: not performed",
+              "- Production ready: NO",
+              "",
+              report["production_readiness_note"],
+          ]
+          Path("release-readiness.md").write_text("\n".join(markdown) + "\n", encoding="utf-8")
           print(json.dumps(report, indent=2))
           PY
 
@@ -402,6 +477,7 @@ jobs:
             proofrail-m3-final.zip
             proofrail-bundles.sha256
             release-readiness.json
+            release-readiness.md
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
