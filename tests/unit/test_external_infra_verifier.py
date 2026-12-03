@@ -502,7 +502,7 @@ def _make_ci_provenance_and_http(
     member_path: str,
     member_bytes: bytes,
     priv_key: Ed25519PrivateKey | None = None,
-    repo: str = "proofrail-org/proofrail",
+    repo: str = "romncihere-svg/PROOFRAIL",
     workflow_path: str = ".github/workflows/ci.yml",
     ci_run_id: str = "987654321",
     artifact_id: str = "55443322",
@@ -770,7 +770,7 @@ def _write_aws_bundle_with_zip(
     *,
     ts: datetime | None = None,
     priv_key: Ed25519PrivateKey | None = None,
-    repo: str = "proofrail-org/proofrail",
+    repo: str = "romncihere-svg/PROOFRAIL",
     ci_run_id: str = "12098765432",
     artifact_id: str = "88442211",
     include_h3: bool = True,
@@ -983,7 +983,7 @@ def test_p0_42_aws_benchmarks_authenticate_repo_workflow_run_and_downloaded_arti
     def _make_gh_client(
         *,
         wf_path: str = ".github/workflows/aws-benchmarks.yml",
-        repo_full: str = "proofrail-org/proofrail",
+        repo_full: str = "romncihere-svg/PROOFRAIL",
         conclusion: str = "success",
         event: str = "workflow_dispatch",
         art_run_id: int = 12098765432,
@@ -1027,7 +1027,7 @@ def test_p0_42_aws_benchmarks_authenticate_repo_workflow_run_and_downloaded_arti
                                 "expired": False,
                                 "digest": f"sha256:{zip_sha}",
                                 "workflow_run": {"id": art_run_id},
-                                "archive_download_url": "https://api.github.com/repos/proofrail-org/proofrail/actions/artifacts/88442211/zip",
+                                "archive_download_url": "https://api.github.com/repos/romncihere-svg/PROOFRAIL/actions/artifacts/88442211/zip",
                             }
                         ]
                     },
@@ -1089,7 +1089,7 @@ def test_p0_42_aws_benchmarks_authenticate_repo_workflow_run_and_downloaded_arti
                             "expired": False,
                             "digest": f"sha256:{zip_sha_no_h3}",
                             "workflow_run": {"id": 12098765432},
-                            "archive_download_url": "https://api.github.com/repos/proofrail-org/proofrail/actions/artifacts/88442211/zip",
+                            "archive_download_url": "https://api.github.com/repos/romncihere-svg/PROOFRAIL/actions/artifacts/88442211/zip",
                         }
                     ]
                 },
