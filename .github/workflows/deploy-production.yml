@@ -1,0 +1,124 @@
+name: Deploy PROOFRAIL production
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Exact previously published release tag (for example v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+  id-token: write
+
+concurrency:
+  group: proofrail-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy verified release to EKS
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 30
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Checkout exact release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
+
+      - name: Validate deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$AWS_REGION" || { echo "Missing GitHub Environment variable AWS_REGION"; exit 1; }
+          test -n "$EKS_CLUSTER_NAME" || { echo "Missing GitHub Environment variable EKS_CLUSTER_NAME"; exit 1; }
+          test -n "$AWS_DEPLOY_ROLE_ARN" || { echo "Missing GitHub Environment variable AWS_DEPLOY_ROLE_ARN"; exit 1; }
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || {
+            echo "Release tag must use a v-prefixed semantic version"; exit 1;
+          }
+
+      - name: Locate successful image-publish workflow for this exact tag commit
+        id: release_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_sha="$(git rev-parse "${RELEASE_TAG}^{commit}")"
+          run_id="$(gh run list --workflow release.yml --commit "$release_sha" --status success --json databaseId --jq '.[0].databaseId // empty')"
+          test -n "$run_id" || {
+            echo "No successful PROOFRAIL release image workflow exists for $RELEASE_TAG ($release_sha)."
+            exit 1
+          }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Download immutable image digest and stamped production manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ steps.release_run.outputs.run_id }}" \
+            --name proofrail-release-image-and-manifests \
+            --dir release-artifacts
+          test -s release-artifacts/IMAGE_DIGEST.txt
+          test -s release-artifacts/proofrail-deployments.yaml
+          test -s release-artifacts/production/kustomization.yaml
+
+      - name: Install deployment validators
+        run: |
+          python -m pip install --disable-pip-version-check pyyaml cryptography
+
+      - name: Validate release digest and production overlay before cloud access
+        run: |
+          python scripts/production_preflight.py --manifest-dir release-artifacts
+          python -m compileall -q scripts/production_preflight.py scripts/deployment_preflight.py
+
+      - name: Configure AWS credentials using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: proofrail-production-deploy
+
+      - name: Configure EKS context and verify platform prerequisites
+        run: |
+          aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+          kubectl version --client
+          kubectl get nodes
+          kubectl get crd externalsecrets.external-secrets.io
+          kubectl get crd clustersecretstores.external-secrets.io
+          kubectl get crd certificates.cert-manager.io
+          kubectl get clustersecretstore proofrail-production
+          kubectl get clusterissuer proofrail-internal-ca
+
+      - name: Apply production overlay from the verified release artifact
+        run: kubectl apply -k release-artifacts/production
+
+      - name: Wait for production workloads
+        run: |
+          kubectl rollout status deployment/proofrail-api -n proofrail --timeout=10m
+          kubectl rollout status deployment/proofrail-egress-proxy -n proofrail --timeout=10m
+          kubectl rollout status deployment/proofrail-worker -n proofrail --timeout=10m
+
+      - name: Verify live production prerequisites and TLS material
+        run: |
+          python scripts/production_preflight.py --manifest-dir release-artifacts --cluster
+          python scripts/deployment_preflight.py \
+            --namespace proofrail \
+            --deployments-manifest release-artifacts/proofrail-deployments.yaml \
+            --certificate-manifest release-artifacts/proxy-tls-certificate.yaml
+
+      - name: Record deployment identity
+        if: success()
+        run: |
+          echo "Deployed release: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          cat release-artifacts/IMAGE_DIGEST.txt >> "$GITHUB_STEP_SUMMARY"
+          echo "Cluster: $EKS_CLUSTER_NAME ($AWS_REGION)" >> "$GITHUB_STEP_SUMMARY"
