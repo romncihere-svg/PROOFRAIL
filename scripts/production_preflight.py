@@ -290,8 +290,15 @@ def _verify_runtime_secret_contract(secret: dict[str, Any]) -> dict[str, Any]:
         query = parse_qs(parsed.query)
         if parsed.scheme != "postgresql+asyncpg" or query.get("ssl") != ["verify-full"]:
             raise ProductionPreflightError(f"{key} must be a postgresql+asyncpg URL with ssl=verify-full.")
-        if not parsed.hostname or parsed.hostname in ("localhost", "127.0.0.1") or parsed.hostname.endswith(".svc.cluster.local"):
-            raise ProductionPreflightError(f"{key} must target the managed PostgreSQL DNS endpoint, not a local Service.")
+        if (
+            not parsed.hostname
+            or parsed.hostname in ("localhost", "127.0.0.1")
+            or parsed.hostname.endswith(".svc.cluster.local")
+            or not (parsed.hostname.endswith(".rds.amazonaws.com") or parsed.hostname.endswith(".internal"))
+        ):
+            raise ProductionPreflightError(
+                f"{key} must target an approved RDS or private .internal PostgreSQL DNS endpoint."
+            )
         if not parsed.username or not parsed.password:
             raise ProductionPreflightError(f"{key} must use its dedicated database role credentials.")
 
@@ -301,22 +308,37 @@ def _verify_runtime_secret_contract(secret: dict[str, Any]) -> dict[str, Any]:
         query = parse_qs(parsed.query)
         if parsed.scheme != "postgresql+psycopg" or query.get("sslmode") != ["verify-full"]:
             raise ProductionPreflightError(f"{key} must be a postgresql+psycopg URL with sslmode=verify-full.")
-        if not parsed.hostname or parsed.hostname in ("localhost", "127.0.0.1") or parsed.hostname.endswith(".svc.cluster.local"):
-            raise ProductionPreflightError(f"{key} must target the managed PostgreSQL DNS endpoint, not a local Service.")
+        if (
+            not parsed.hostname
+            or parsed.hostname in ("localhost", "127.0.0.1")
+            or parsed.hostname.endswith(".svc.cluster.local")
+            or not (parsed.hostname.endswith(".rds.amazonaws.com") or parsed.hostname.endswith(".internal"))
+        ):
+            raise ProductionPreflightError(
+                f"{key} must target an approved RDS or private .internal PostgreSQL DNS endpoint."
+            )
         if not parsed.username or not parsed.password:
             raise ProductionPreflightError(f"{key} must use its dedicated database role credentials.")
 
     redis_url = urlparse(values["REDIS_URL"])
-    if redis_url.scheme != "rediss" or not redis_url.hostname or redis_url.hostname in ("localhost", "127.0.0.1"):
-        raise ProductionPreflightError("REDIS_URL must use rediss:// and a managed Redis endpoint.")
+    if (
+        redis_url.scheme != "rediss"
+        or not redis_url.hostname
+        or redis_url.hostname in ("localhost", "127.0.0.1")
+        or not (redis_url.hostname.endswith(".cache.amazonaws.com") or redis_url.hostname.endswith(".internal"))
+    ):
+        raise ProductionPreflightError("REDIS_URL must use rediss:// and an approved managed Redis DNS endpoint.")
     for key in ("CREDENTIAL_AUTHORITY_URL", "EVIDENCE_SIGNER_URL", "STREAM_C_KMS_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"):
         parsed = urlparse(values[key])
-        if parsed.scheme != "https" or not parsed.hostname:
-            raise ProductionPreflightError(f"{key} must use a valid HTTPS endpoint.")
+        if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".internal"):
+            raise ProductionPreflightError(f"{key} must use an HTTPS endpoint under the approved private .internal DNS suffix.")
 
     temporal_host = values["TEMPORAL_HOST"].strip()
-    if not temporal_host or temporal_host.startswith(("localhost", "127.0.0.1")):
-        raise ProductionPreflightError("TEMPORAL_HOST must point to the managed TLS-enabled Temporal frontend.")
+    temporal_hostname = urlparse(f"//{temporal_host}").hostname or ""
+    if not temporal_hostname or temporal_hostname.startswith(("localhost", "127.0.0.1")) or not (
+        temporal_hostname.endswith(".tmprl.cloud") or temporal_hostname.endswith(".internal")
+    ):
+        raise ProductionPreflightError("TEMPORAL_HOST must use an approved Temporal Cloud or private .internal DNS endpoint.")
     try:
         cors_origins = json.loads(values["CORS_ALLOWED_ORIGINS"])
         trusted_keys = json.loads(values["EVIDENCE_TRUSTED_PUBLIC_KEYS"])
