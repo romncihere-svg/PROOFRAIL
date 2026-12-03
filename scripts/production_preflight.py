@@ -342,6 +342,7 @@ def _verify_runtime_secret_contract(secret: dict[str, Any]) -> dict[str, Any]:
         "DISPATCHER_DATABASE_URL_OVERRIDE",
         "PROXY_DATABASE_URL_OVERRIDE",
     )
+    sync_db_urls = ("DATABASE_SYNC_URL", "MIGRATION_DATABASE_URL_OVERRIDE")
     expected_db_roles = {
         "DATABASE_URL": ("proofrail_app", "DATABASE_PASSWORD"),
         "AUTH_DATABASE_URL_OVERRIDE": ("proofrail_auth", "AUTH_DATABASE_PASSWORD"),
