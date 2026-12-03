@@ -546,3 +546,30 @@ async def test_p0_24_standalone_egress_proxy_asgi_entrypoint() -> None:
         # Direct unauthenticated dispatch call fails closed
         d = await client.post("/egress/v1/dispatch", json={})
         assert d.status_code in (401, 403, 422)
+
+def test_p0_43_production_temporal_requires_authenticated_tls() -> None:
+    kwargs = _prod_base_kwargs()
+    with pytest.raises(ValueError, match="TEMPORAL_TLS_ENABLED"):
+        Settings(**{**kwargs, "temporal_enabled": True})
+
+    with pytest.raises(ValueError, match="Temporal production authentication"):
+        Settings(
+            **{
+                **kwargs,
+                "temporal_enabled": True,
+                "temporal_tls_enabled": True,
+            }
+        )
+
+    configured = Settings(
+        **{
+            **kwargs,
+            "temporal_enabled": True,
+            "temporal_tls_enabled": True,
+            "temporal_tls_client_cert_path": "/etc/proofrail/temporal/tls.crt",
+            "temporal_tls_client_key_path": "/etc/proofrail/temporal/tls.key",
+            "temporal_tls_ca_cert_path": "/etc/proofrail/temporal/ca.crt",
+        }
+    )
+    assert configured.temporal_enabled is True
+    assert configured.temporal_tls_enabled is True
