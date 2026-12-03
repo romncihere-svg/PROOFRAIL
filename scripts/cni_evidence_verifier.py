@@ -396,18 +396,22 @@ def _parse_cilium_endpoints_json(raw_json: str) -> dict[str, dict[str, Any]]:
 
 
 def _sum_cilium_policy_denies(metrics_text: str) -> int:
-    """Extract total node ``cilium_drop_count_total`` for Policy denied."""
+    """Extract Cilium Policy-denied drops from Prometheus or cilium-dbg metrics output."""
     total = 0
     matched = False
-    for match in re.finditer(
-        r"cilium_drop_count_total\{[^}]*Policy denied[^}]*\}\s+(\d+(?:\.\d+)?)",
-        metrics_text,
-    ):
+    for line in metrics_text.splitlines():
+        if "cilium_drop_count_total" not in line:
+            continue
+        if not re.search(r'\breason=(?:"Policy denied"|Policy denied)(?:\s|}|$)', line):
+            continue
+        value_match = re.search(r"\s+(\d+(?:\.\d+)?)\s*$", line)
+        if value_match is None:
+            continue
         matched = True
-        total += int(float(match.group(1)))
+        total += int(float(value_match.group(1)))
     if not matched:
         raise CNIObservabilityMissingError(
-            "Cilium metrics missing 'cilium_drop_count_total{...Policy denied...}' observability."
+            "Cilium metrics missing cilium_drop_count_total with reason='Policy denied' observability."
         )
     return total
 
