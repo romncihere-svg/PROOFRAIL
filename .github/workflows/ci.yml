@@ -271,13 +271,20 @@ jobs:
             kubectl exec -n kube-system "$p" -- cilium-dbg policy get >> artifacts/k8s/cilium-state.log 2>&1 || true
             kubectl exec -n kube-system "$p" -- cilium-dbg metrics list >> artifacts/k8s/cilium-metrics.log 2>&1 || true
           done
+      - name: Prepare stable Kubernetes evidence archive paths
+        if: always()
+        run: |
+          mkdir -p artifacts/k8s-evidence/k8s
+          if [[ -d artifacts/k8s ]]; then
+            cp -R artifacts/k8s/. artifacts/k8s-evidence/k8s/
+          fi
       - name: Upload dual-stack Cilium verification evidence artifacts
         id: upload_evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: k8s-dual-stack-cilium-evidence
-          path: artifacts/k8s/
+          path: artifacts/k8s-evidence/
           retention-days: 90
       - name: Create GitHub-verifiable Kubernetes CNI provenance
         if: success()
