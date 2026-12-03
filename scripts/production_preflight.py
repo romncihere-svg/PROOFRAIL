@@ -11,6 +11,10 @@ from typing import Any
 
 import yaml
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 from scripts.stamp_k8s_image_digest import verify_deployments_pinned
 
 CORE_DEPLOYMENTS = {"proofrail-api", "proofrail-egress-proxy", "proofrail-worker"}
