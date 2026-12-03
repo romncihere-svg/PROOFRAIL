@@ -23,6 +23,15 @@ Install and configure these before applying the overlay:
    ephemeral S3 bucket with lifecycle/version cleanup; Vault/KMS endpoints and an external
    Ed25519 evidence signer; an HTTPS OTLP collector.
 
+## Public API ingress
+
+The overlay intentionally does not guess your public domain or ACM/WAF ARNs. Copy
+`deploy/k8s/production/platform/ingress.example.yaml`, replace the three
+`REPLACE_WITH_...` values, and apply it after installing AWS Load Balancer Controller.
+Create the DNS record for the resulting ALB hostname. The live preflight requires an
+Ingress named `proofrail-api`, a matching TLS host, a provisioned load-balancer address,
+and non-placeholder ACM certificate and WAF ARNs for ALB ingress.
+
 ## Secret contract
 
 The ExternalSecret reads a JSON object at `proofrail/production/runtime` from the
