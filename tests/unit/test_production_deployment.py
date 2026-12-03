@@ -42,7 +42,11 @@ def _release_fixture(tmp_path: Path) -> Path:
         image_repo="ghcr.io/romncihere-svg/proofrail-api",
         digest=f"sha256:{digest}",
     )
-    (tmp_path / "IMAGE_DIGEST.txt").write_text(pinned + "\\n", encoding="utf-8")
+    (tmp_path / "IMAGE_DIGEST.txt").write_text(pinned + "\n", encoding="utf-8")
+    shutil.copy2(
+        tmp_path / "proofrail-deployments.yaml",
+        tmp_path / "production" / "proofrail-deployments.yaml",
+    )
     return tmp_path
 
 
