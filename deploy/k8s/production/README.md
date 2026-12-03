@@ -58,9 +58,10 @@ Rotate this certificate through the secret manager and restart workloads after r
 
 A third ExternalSecret reads `proofrail/production/ghcr-pull` and creates the
 `proofrail-ghcr-pull` `kubernetes.io/dockerconfigjson` Secret. Store a fine-scoped GHCR
-credential with read:packages permission there; it is mounted as an imagePullSecret by
-all three workloads. Rotate it before expiry. The live preflight checks the registry
-entry exists without printing the credential.
+credential with read:packages permission there; its JSON property `.dockerconfigjson`
+must contain the Docker config JSON string with an `auths.ghcr.io` credential entry. It
+is mounted as an imagePullSecret by all three workloads. Rotate it before expiry. The
+live preflight checks the registry entry exists without printing the credential.
 
 Production Cilium egress rules permit managed dependencies only on their expected DNS
 suffixes and ports: RDS (`**.rds.amazonaws.com:5432`), ElastiCache
