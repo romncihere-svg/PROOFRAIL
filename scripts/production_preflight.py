@@ -624,6 +624,22 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
             f"Live Cilium managed-egress policies missing: {sorted(expected_policies - observed_policies)}."
         )
 
+    cilium_daemonset = _kubectl_json(["get", "daemonset", "cilium", "-n", "kube-system", "-o", "json"])
+    cilium_desired = int(cilium_daemonset.get("status", {}).get("desiredNumberScheduled", 0))
+    cilium_ready = int(cilium_daemonset.get("status", {}).get("numberReady", 0))
+    if cilium_desired < 3 or cilium_ready != cilium_desired:
+        raise ProductionPreflightError(
+            f"Cilium agents must be Ready on every scheduled node (ready={cilium_ready}, desired={cilium_desired})."
+        )
+    system_deployments = _kubectl_json(["get", "deployments", "-n", "kube-system", "-o", "json"])
+    operator_ready = any(
+        (item.get("metadata") or {}).get("name", "").startswith("cilium-operator")
+        and int(item.get("status", {}).get("readyReplicas", 0)) >= 1
+        for item in system_deployments.get("items", [])
+    )
+    if not operator_ready:
+        raise ProductionPreflightError("At least one Cilium operator replica must be Ready.")
+
     nodes = _kubectl_json(["get", "nodes", "-o", "json"])
     ready_nodes = []
     zones: set[str] = set()
@@ -722,6 +738,8 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
         "temporal_mtls": temporal_mtls,
         "cluster_issuer_ready": True,
         "cilium_fqdn_policies": sorted(expected_policies),
+        "cilium_agents_ready": cilium_ready,
+        "cilium_operator_ready": operator_ready,
         "ready_nodes": len(ready_nodes),
         "availability_zones": len(zones),
         "hpa_states": hpa_states,
