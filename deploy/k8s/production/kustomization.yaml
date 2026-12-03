@@ -3,11 +3,11 @@ kind: Kustomization
 namespace: proofrail
 resources:
   - ../proofrail-deployments.yaml
-  - ../network-policy-worker.yaml
   - ../network-policy-proxy.yaml
   - ../proxy-tls-certificate.yaml
   - external-secrets.yaml
   - autoscaling.yaml
+  - cilium-managed-dependencies.yaml
 patches:
   - path: namespace-security-patch.yaml
   - path: api-production-patch.yaml
