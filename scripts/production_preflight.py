@@ -122,6 +122,30 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
     ):
         raise ProductionPreflightError("Temporal mTLS ExternalSecret has the wrong remote secret object.")
 
+    ghcr_ext = next(
+        (
+            doc
+            for doc in external_secret_docs
+            if doc.get("kind") == "ExternalSecret"
+            and doc.get("metadata", {}).get("name") == "proofrail-ghcr-pull"
+        ),
+        None,
+    )
+    if ghcr_ext is None:
+        raise ProductionPreflightError("Production GHCR image-pull ExternalSecret is missing.")
+    ghcr_spec = ghcr_ext.get("spec") or {}
+    ghcr_store = ghcr_spec.get("secretStoreRef") or {}
+    if ghcr_store.get("kind") != "ClusterSecretStore" or ghcr_store.get("name") != REQUIRED_CLUSTER_SECRET_STORE:
+        raise ProductionPreflightError("GHCR ExternalSecret must use ClusterSecretStore proofrail-production.")
+    ghcr_target = ghcr_spec.get("target") or {}
+    if ghcr_target.get("name") != "proofrail-ghcr-pull" or (ghcr_target.get("template") or {}).get("type") != "kubernetes.io/dockerconfigjson":
+        raise ProductionPreflightError("GHCR ExternalSecret must create a kubernetes.io/dockerconfigjson pull secret.")
+    if not any(
+        (item.get("extract") or {}).get("key") == "proofrail/production/ghcr-pull"
+        for item in (ghcr_spec.get("dataFrom") or [])
+    ):
+        raise ProductionPreflightError("GHCR ExternalSecret references the wrong remote secret object.")
+
     cilium_docs = _load_yaml(overlay / "cilium-managed-dependencies.yaml")
     cilium_targets = {
         (doc.get("spec", {}).get("endpointSelector", {}).get("matchLabels") or {}).get("app")
@@ -185,6 +209,12 @@ def verify_static_release(manifest_dir: Path) -> dict[str, Any]:
             raise ProductionPreflightError(
                 f"{filename} missing required production environment values: {sorted(required_env - env_names)}."
             )
+        pull_secret_op = next(
+            (op for op in patch if op.get("path") == "/spec/template/spec/imagePullSecrets"),
+            None,
+        )
+        if not pull_secret_op or {"name": "proofrail-ghcr-pull"} not in (pull_secret_op.get("value") or []):
+            raise ProductionPreflightError(f"{filename} must use the externally managed private GHCR pull secret.")
         if env_names.intersection({"DATABASE_HOST", "DATABASE_PORT", "DATABASE_NAME", "REDIS_URL", "TEMPORAL_HOST"}):
             raise ProductionPreflightError(
                 f"{filename} hard-codes managed dependency endpoints instead of sourcing them from ExternalSecret."
@@ -491,6 +521,26 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
     )
     temporal_mtls = _verify_temporal_mtls_secret(temporal_secret)
 
+    ghcr_external = _kubectl_json(
+        ["get", "externalsecret", "proofrail-ghcr-pull", "-n", namespace, "-o", "json"]
+    )
+    ghcr_ready = next(
+        (c for c in (ghcr_external.get("status") or {}).get("conditions", []) if c.get("type") == "Ready"),
+        None,
+    )
+    if not ghcr_ready or ghcr_ready.get("status") != "True":
+        raise ProductionPreflightError("GHCR image-pull ExternalSecret is not Ready=True.")
+    ghcr_secret = _kubectl_json(["get", "secret", "proofrail-ghcr-pull", "-n", namespace, "-o", "json"])
+    if ghcr_secret.get("type") != "kubernetes.io/dockerconfigjson":
+        raise ProductionPreflightError("GHCR pull Secret has the wrong Kubernetes Secret type.")
+    docker_config = _decode_secret_value(ghcr_secret, ".dockerconfigjson")
+    try:
+        docker_auths = json.loads(docker_config).get("auths") or {}
+    except json.JSONDecodeError as exc:
+        raise ProductionPreflightError("GHCR dockerconfigjson is invalid JSON.") from exc
+    if "ghcr.io" not in docker_auths:
+        raise ProductionPreflightError("GHCR dockerconfigjson does not contain a ghcr.io registry entry.")
+
     issuer = _kubectl_json(["get", "clusterissuer", REQUIRED_CLUSTER_ISSUER, "-o", "json"])
     issuer_ready = next(
         (c for c in (issuer.get("status") or {}).get("conditions", []) if c.get("type") == "Ready"),
@@ -573,6 +623,7 @@ def verify_live_cluster(namespace: str = "proofrail") -> dict[str, Any]:
         "status": "PASSED",
         "cluster_secret_store_ready": True,
         "external_secret_ready": True,
+        "ghcr_image_pull_secret_ready": True,
         "runtime_secret_contract": runtime_contract,
         "temporal_mtls": temporal_mtls,
         "cluster_issuer_ready": True,
