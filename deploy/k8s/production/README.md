@@ -38,8 +38,8 @@ The ExternalSecret reads a JSON object at `proofrail/production/runtime` from th
   `RECOVERY_DATABASE_URL_OVERRIDE`, `DISPATCHER_DATABASE_URL_OVERRIDE`,
   `PROXY_DATABASE_URL_OVERRIDE`.
 - Redis and Temporal: `REDIS_URL` (must use `rediss://` with certificate verification),
-  `TEMPORAL_HOST` (TLS-enabled endpoint; configure Temporal client TLS in the app
-  before exposing this profile to untrusted networks).
+  `TEMPORAL_HOST` (TLS-enabled endpoint), `TEMPORAL_TLS_ENABLED=true`, and any
+  `TEMPORAL_API_KEY` used by the Temporal deployment.
 - Vault credential authority: `CREDENTIAL_AUTHORITY_URL`, `CREDENTIAL_AUTHORITY_TOKEN`.
 - Evidence signing: `EVIDENCE_SIGNER_URL`, `EVIDENCE_SIGNER_TOKEN`,
   `EVIDENCE_SIGNER_KEY_VERSION`, `EVIDENCE_TRUSTED_PUBLIC_KEYS`.
@@ -47,6 +47,12 @@ The ExternalSecret reads a JSON object at `proofrail/production/runtime` from th
   `S3_EPHEMERAL_BUCKET`, `STREAM_C_KMS_URL`, `STREAM_C_KMS_TOKEN`,
   `STREAM_C_KMS_KEY_ID`.
 - Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT` (HTTPS).
+
+A second ExternalSecret reads `proofrail/production/temporal-mtls` and creates
+`proofrail-temporal-client-tls`. That remote JSON object must contain PEM values
+`tls.crt`, `tls.key`, and `ca.crt`. API and worker pods mount this Secret read-only;
+the runtime uses the client certificate/key and CA bundle for verified Temporal mTLS.
+Rotate this certificate through the secret manager and restart workloads after rotation.
 
 All PostgreSQL URLs must use the `ssl=verify-full` asyncpg / psycopg TLS mode and the
 real managed database DNS name (not the in-cluster service alias). For private CA roots,
@@ -77,8 +83,9 @@ for runtime services. The config validator checks that role passwords are distin
 - Do not route production traffic until a real ingress/load balancer, DNS, WAF, TLS
   certificate, and rate limits are configured.
 - Enable database TLS verification, Redis TLS verification, and Temporal TLS/mTLS.
-  The current Temporal client integration must be upgraded to support TLS before using
-  a public or untrusted Temporal endpoint.
+  The API readiness check and worker now share the TLS-aware Temporal client helper;
+  production configuration fails closed if Temporal is enabled without TLS and either
+  an API key or a client certificate/key pair.
 - Run `python scripts/verify_external_infra.py` from a controlled runner with the
   production secret-manager/AWS/Vault/KMS credentials and retained signed provenance
   artifacts. All required checks must pass.
