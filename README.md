@@ -164,8 +164,9 @@ If Docker is unavailable on Windows, PROOFRAIL can run against portable PostgreS
 
 1. **Initialize and Start PostgreSQL Cluster:**
 ```powershell
-# Initialize cluster (trust auth for local development)
-& "C:\path\to\pgsql\bin\initdb.exe" -D "C:\path\to\pgdata" -U postgres --auth=trust -E UTF8
+# Initialize with SCRAM password authentication (never use trust authentication)
+# Create this file outside the repository and restrict its ACL to your Windows account.
+& "C:\path\to\pgsql\bin\initdb.exe" -D "C:\path\to\pgdata" -U postgres --auth=scram-sha-256 --pwfile="C:\path\to\postgres-password.txt" -E UTF8
 
 # Start PostgreSQL server as a background service
 & "C:\path\to\pgsql\bin\pg_ctl.exe" -D "C:\path\to\pgdata" -l "C:\path\to\pgdata\postgres.log" start
@@ -174,10 +175,10 @@ If Docker is unavailable on Windows, PROOFRAIL can run against portable PostgreS
 2. **Bootstrap Database Roles and Schemas:**
 ```powershell
 # Create proofrail database
-& "C:\path\to\pgsql\bin\psql.exe" -U postgres -d postgres -c "CREATE DATABASE proofrail;"
+& "C:\path\to\pgsql\bin\psql.exe" -W -U postgres -d postgres -c "CREATE DATABASE proofrail;"
 
 # Execute role separation and schema bootstrap script
-& "C:\path\to\pgsql\bin\psql.exe" -U postgres -d proofrail -f "docker/postgres/init-db.sql"
+& "C:\path\to\pgsql\bin\psql.exe" -W -U postgres -d proofrail -f "docker/postgres/init-db.sql"
 ```
 
 3. **Start Redis:**
@@ -270,12 +271,9 @@ PROOFRAIL enforces multi-tenant isolation at both application and database layer
 - **Application Runtime (`proofrail_app`):** Unprivileged role used exclusively by the FastAPI application and background workers. Has DML-only privileges (`SELECT`, `INSERT`, `UPDATE`, `DELETE`). Does NOT own tables, cannot execute DDL, and CANNOT bypass Row-Level Security (`NOBYPASSRLS`).
 
 ### 2. Tenant Context & Authentication Boundary
-- **Context Variables:** Each incoming request is processed by `RequestContextMiddleware`. In Milestone 0, client-controlled `X-Tenant-ID` headers are NEVER blindly trusted. Tenant context is derived strictly from a verified `AuthenticatedPrincipal`.
-- **Development vs. Production Policy:**
-  - *Development / Testing:* Simulated authenticated principals and fallback tenant IDs are supported for local testing.
-  - *Production:* The application strictly fails closed (`TenantIsolationError` / HTTP 401/403) if an authenticated principal is absent.
-  - *Explicit Architectural Limitation:* Production cryptographic identity verification (JWT, mTLS, SPIFFE) is scheduled for Milestone 1. Production tenant isolation is therefore marked as incomplete until authentication is implemented in Milestone 1.
-- **Transaction-Local Database Session Variables:** In `get_db_session()`, the acquired connection executes `SELECT set_config('app.current_tenant_id', :tenant_id, true)` where `is_local=true`. This guarantees the tenant setting is automatically scoped to the transaction and never leaks across pooled connection reuse.
+- **Context Variables:** Each incoming request is processed by `RequestContextMiddleware`. Tenant context is derived from a verified `AuthenticatedPrincipal`; caller-supplied `X-Tenant-ID` values are checked against that principal's authorized tenant memberships and rejected when unauthorized.
+- **Production Authentication:** Agent API keys and human JWT sessions are validated by the Milestone 1 authentication pipeline. Unauthenticated production/staging requests fail closed, and caller-supplied `X-Authenticated-Principal` headers are rejected in those environments.
+- **Database Boundary:** The authentication pipeline binds the verified tenant ID to `app.current_tenant_id` transaction-locally before business database operations. Identity provisioning and administrative state changes additionally use restricted stored procedures and signed authorization assertions (see `SECURITY_MODEL.md`).
 
 ### 3. Row-Level Security (RLS) Coverage
 All 20 tenant-scoped tables are protected by `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`, with both `USING` and `WITH CHECK` clauses:
@@ -285,8 +283,8 @@ All 20 tenant-scoped tables are protected by `ENABLE ROW LEVEL SECURITY` and `FO
 ### 4. PostgreSQL Custom GUC Limitation & Security Boundaries
 - **Caller-Settable GUC:** `app.current_tenant_id` is a PostgreSQL custom session parameter set by the application caller via `SELECT set_config('app.current_tenant_id', :tenant_id, true)`.
 - **Defense Against Accidental Query Omissions:** Current RLS policies provide robust defense-in-depth against application bugs, accidental omission of tenant filters in SQL/ORM queries, and multi-tenant data leaks during regular operations.
-- **Explicit Limitation (Compromised Application Process):** Because `set_config` can be executed by any connection authenticated as `proofrail_app`, custom GUC-based RLS does NOT independently protect against arbitrary SQL executed by a compromised application runtime or leaked database credentials. PROOFRAIL Milestone 0 does NOT claim complete tenant isolation against an adversarial caller with direct database query execution capabilities.
-- **Future Security Roadmap (Milestone 1+):** Stronger authentication-derived database context enforcement—such as per-tenant database role impersonation, session authorization using cryptographically signed tokens, or a dedicated trusted database gateway—is documented as future security work for subsequent milestones.
+- **Residual Limitation (Compromised Application Process):** The tenant GUC is transaction-local, but PostgreSQL permits the authenticated `proofrail_app` role to set this custom parameter. RLS therefore protects against accidental missing tenant predicates and ordinary application bugs, but it is not an independent security boundary against arbitrary SQL executed with a compromised runtime database credential.
+- **Additional Identity Protections:** Milestone 1 adds credential-derived tenant context, restricted pre-authentication procedures, least-privilege identity table access, and signed authorization assertions for privileged identity mutations. These controls do not make the general runtime GUC unforgeable. A separately isolated authentication/database gateway is not currently part of the deployed architecture and must not be represented as implemented.
 
 ---
 
@@ -309,8 +307,12 @@ All 20 tenant-scoped tables are protected by `ENABLE ROW LEVEL SECURITY` and `FO
   - Comprehensive test suite: 204 passing automated tests (169 M0/M1 baseline tests preserved + 35 new M2 unit, concurrency, and real PostgreSQL integration tests).
   - Explicit architectural disclaimer: No system can guarantee exactly-once external execution over unreliable networks; PROOFRAIL guarantees exactly-once dispatch intent and at-most-once attempt coordination.
 
-- **Explicit Non-Claims for Subsequent Milestones:** Full egress proxy forward-tunneling (`proofrail-egress-proxy`), Temporal workflow orchestration, distributed 3-tier recovery engine, and cryptographic Merkle evidence tree signing are scheduled for Milestones 3–4.
+- **Historical M2 Scope Boundary:** At the M2 validation point, full egress proxy forward-tunneling (`proofrail-egress-proxy`), Temporal workflow orchestration, distributed 3-tier recovery, and cryptographic evidence signing were explicitly outside the M2 claims. Subsequent M3 code and CI cover portions of these capabilities; their production operation still depends on the external services and acceptance gates documented in `deploy/k8s/production/README.md` and `docs/PRODUCTION_READINESS.md`.
 
+
+## Production deployment and readiness
+
+The production Kubernetes overlay, deployment workflow, and operator acceptance gates are documented in [`docs/PRODUCTION_READINESS.md`](docs/PRODUCTION_READINESS.md) and [`deploy/k8s/production/README.md`](deploy/k8s/production/README.md). A successful CI run is not production readiness: keep `production_ready=false` until external infrastructure, strict verification, restore/failover drills, security review, and canary acceptance have passed for the exact release.
 
 ## Verified release bundles
 
